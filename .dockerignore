@@ -1,0 +1,29 @@
+# Build e saídas locais
+target/
+temp/
+HELP.md
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# IDEs
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+.classpath
+.project
+.settings/
+.factorypath
+
+# Segredos e arquivos de ambiente
+.env
+.env.*
+*.env
+
+# Docker
+Dockerfile
+.dockerignore

@@ -1,1 +1,244 @@
 # Kanban-Backend
+
+API REST do **Kanban colaborativo**: cadastro e login com 2FA por e-mail, equipes com um *master*, convites por e-mail, quadro de tarefas (To do → Doing → Revision → Done) e notificações.
+
+Ela atende o front-end Angular do repositório **`Kanban-Frontend`**, publicado na Vercel, em outro domínio. Por isso o CORS é configurável.
+
+## Stack
+
+| Camada          | Tecnologia                                                    |
+|-----------------|---------------------------------------------------------------|
+| Linguagem       | Java 21                                                       |
+| Framework       | Spring Boot 4.1 (Web MVC, Security, Data JPA, Mail, Actuator) |
+| Banco de dados  | PostgreSQL + Flyway (migrations)                              |
+| Autenticação    | JWT (jjwt 0.12), BCrypt                                       |
+| Documentação    | springdoc-openapi (Swagger UI)                                |
+| Build           | Maven (wrapper `mvnw`)                                        |
+| Testes          | JUnit 5 + Testcontainers (PostgreSQL)                         |
+| Deploy          | Docker (multi-stage), Render ou Railway                       |
+
+## Rodando localmente
+
+### 1. Pré-requisitos
+
+- JDK 21
+- PostgreSQL 14 ou mais novo, rodando em `localhost:5432`
+- (Opcional) Docker, para rodar o teste de contexto e a imagem
+
+O Maven não precisa estar instalado: use `./mvnw` (Linux/macOS) ou `mvnw.cmd` (Windows).
+
+### 2. Banco de dados
+
+Crie um banco vazio (ou use o `postgres` padrão). **Não é preciso criar tabelas**: na primeira subida, o Flyway executa `src/main/resources/db/migration/V1__baseline.sql`.
+
+```sql
+CREATE DATABASE kanban;
+```
+
+### 3. Variáveis de ambiente
+
+| Variável               | Obrigatória | Padrão                                     | Exemplo (fictício)                                     | Descrição                                                         |
+|------------------------|:-----------:|--------------------------------------------|--------------------------------------------------------|-------------------------------------------------------------------|
+| `DB_URL`               | não         | `jdbc:postgresql://localhost:5432/postgres` | `jdbc:postgresql://localhost:5432/kanban`              | URL JDBC do PostgreSQL                                            |
+| `DB_USERNAME`          | **sim**     | –                                          | `kanban`                                               | Usuário do banco                                                  |
+| `DB_PASSWORD`          | **sim**     | –                                          | `<senha-do-banco>`                                     | Senha do banco                                                    |
+| `JWT_SECRET`           | **sim**     | –                                          | `<string aleatória com 32+ caracteres>`                | Chave HMAC que assina os JWT (mínimo de 32 bytes)                 |
+| `GMAIL_USERNAME`       | **sim**     | –                                          | `minha-conta@gmail.com`                                | Conta remetente dos e-mails (2FA, reset, convites)                |
+| `GMAIL_APP_PASSWORD`   | **sim**     | –                                          | `<senha-de-app-do-google>`                             | Senha de app da conta (não é a senha normal)                      |
+| `MAIL_HOST`            | não         | `smtp.gmail.com`                           | `smtp.gmail.com`                                       | Servidor SMTP                                                     |
+| `MAIL_PORT`            | não         | `587`                                      | `587`                                                  | Porta SMTP (STARTTLS)                                             |
+| `MAIL_TIMEOUT_MS`      | não         | `10000`                                    | `10000`                                                | Timeout de conexão/leitura/escrita do SMTP                        |
+| `FRONTEND_URL`         | não         | `http://localhost:5173`                    | `https://kanban-frontend.vercel.app`                   | Base dos links enviados por e-mail (ex.: redefinição de senha)    |
+| `CORS_ALLOWED_ORIGINS` | não         | `http://localhost:5173`                    | `https://kanban-frontend.vercel.app,http://localhost:5173` | Origens liberadas no CORS, separadas por vírgula             |
+| `SWAGGER_ENABLED`      | não         | `true`                                     | `false`                                                | Liga/desliga o Swagger UI e o `/v3/api-docs`                      |
+| `JPA_SHOW_SQL`         | não         | `false`                                    | `true`                                                 | Mostra o SQL do Hibernate no log                                  |
+| `PORT`                 | não         | `8080`                                     | `10000`                                                | Porta HTTP (o Render/Railway define sozinho)                      |
+
+> Nunca commite valores reais. O `.gitignore` já ignora arquivos `.env`.
+
+### 4. Subindo a aplicação
+
+```bash
+./mvnw spring-boot:run          # Linux/macOS
+mvnw.cmd spring-boot:run        # Windows
+```
+
+- API: `http://localhost:8080`
+- Swagger UI: `http://localhost:8080/swagger-ui/index.html`
+- Health check: `http://localhost:8080/actuator/health`
+
+### 5. Testes
+
+```bash
+./mvnw test
+```
+
+O `contextLoads` sobe um PostgreSQL descartável com **Testcontainers**, aplica as migrations e valida o esquema contra as entidades. Ele precisa de Docker; sem Docker, o teste é **pulado** (não falha).
+
+### 6. Rodando com Docker
+
+```bash
+docker build -t kanban-backend .
+docker run --rm -p 8080:8080 \
+  -e DB_URL=jdbc:postgresql://host.docker.internal:5432/kanban \
+  -e DB_USERNAME=... -e DB_PASSWORD=... -e JWT_SECRET=... \
+  -e GMAIL_USERNAME=... -e GMAIL_APP_PASSWORD=... \
+  kanban-backend
+```
+
+## Endpoints
+
+Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Bearer <accessToken>`.
+
+### Autenticação — `/api/auth`
+
+| Método | Rota               | Acesso  | Descrição                                                                 |
+|--------|--------------------|---------|---------------------------------------------------------------------------|
+| POST   | `/login`           | pública | E-mail e senha. Devolve os tokens ou `requiresTwoFactor: true`            |
+| POST   | `/verify-2fa`      | pública | Confere o código de 6 dígitos enviado por e-mail e devolve os tokens      |
+| POST   | `/resend-2fa`      | pública | Reenvia o código 2FA (respeita o cooldown)                                |
+| POST   | `/forgot-password` | pública | Envia o link de redefinição de senha (resposta sempre genérica)           |
+| POST   | `/reset-password`  | pública | Troca a senha usando o token do link                                      |
+| POST   | `/refresh`         | pública | Troca um refresh token válido por um novo par de tokens                   |
+
+### Usuários — `/api/users`
+
+| Método | Rota        | Acesso  | Descrição                  |
+|--------|-------------|---------|----------------------------|
+| POST   | `/register` | pública | Cadastro de usuário        |
+| GET    | `/me`       | autenticada | Dados do usuário logado |
+
+### Equipes — `/api/teams` e `/api/team-members`
+
+| Método | Rota                             | Descrição                                               |
+|--------|----------------------------------|---------------------------------------------------------|
+| POST   | `/api/teams`                     | Cria equipe; quem cria vira *master* e membro           |
+| GET    | `/api/teams/mine`                | Equipes de que o usuário participa                      |
+| GET    | `/api/team-members/team/{teamId}` | Membros da equipe (só para membros)                    |
+
+### Convites
+
+| Método | Rota                                       | Descrição                                      |
+|--------|--------------------------------------------|------------------------------------------------|
+| POST   | `/api/teams/{teamId}/invitations`          | Master convida um usuário pelo e-mail          |
+| GET    | `/api/teams/{teamId}/invitations`          | Master vê os convites pendentes da equipe      |
+| GET    | `/api/invitations/mine`                    | Convites pendentes recebidos                   |
+| POST   | `/api/invitations/{invitationId}/accept`   | Aceita: o usuário vira membro da equipe        |
+| POST   | `/api/invitations/{invitationId}/decline`  | Recusa o convite                               |
+
+### Tasks — `/api/tasks`
+
+| Método | Rota                  | Descrição                                                     |
+|--------|-----------------------|---------------------------------------------------------------|
+| POST   | `/`                   | Cria task (só o master)                                       |
+| PUT    | `/{taskId}`           | Edita título, descrição e responsável                         |
+| PATCH  | `/{taskId}/status?status=` | Move a task entre `To do`, `Doing`, `Revision` e `Done`  |
+| DELETE | `/{taskId}`           | Exclui a task (só o master); notificações antigas são mantidas |
+| GET    | `/team/{teamId}?status=` | Lista as tasks da equipe, com filtro opcional por status   |
+
+### Notificações — `/api/notifications`
+
+| Método | Rota          | Descrição                              |
+|--------|---------------|----------------------------------------|
+| GET    | `/`           | Notificações do usuário logado         |
+| PATCH  | `/{id}/read`  | Marca uma notificação como lida        |
+
+### Health check
+
+| Método | Rota               | Acesso  | Descrição                                          |
+|--------|--------------------|---------|----------------------------------------------------|
+| GET    | `/actuator/health` | pública | `{"status":"UP"}` quando a aplicação e o banco estão ok |
+
+## Regras de negócio
+
+- **RN01** – Só o *master* da equipe cria tasks (e só pode atribuí-las a membros da equipe).
+- **RN02** – Só o *master* pode mover uma task para **Done**. Os demais membros movem entre `To do`, `Doing` e `Revision`.
+- **RN10** – Quando uma task é atribuída a alguém, o responsável recebe uma notificação. A exceção é quando o master atribui a task a si mesmo.
+- **2FA condicional** – O código por e-mail só é pedido no primeiro login ou quando o último login foi há mais de **3 dias**. Nos outros casos, o login devolve os tokens direto.
+- Só membros veem as tasks e os membros de uma equipe. Ações de gestão (convidar, criar e excluir tasks) são exclusivas do master.
+
+## Decisões técnicas
+
+- **JWT stateless com access e refresh token.** O access token dura 1 hora e o refresh token, 3 dias. Nada fica guardado no servidor: o `/refresh` valida a assinatura e a validade e emite um par novo. Por isso não existe mais a tabela `refresh_tokens`.
+- **2FA com limite de tentativas e cooldown.** O código de 6 dígitos vale 15 minutos e aceita até **5 tentativas**. Depois disso, é invalidado. O reenvio só é permitido **60 segundos** depois do último envio.
+- **Tokens de verificação guardados como hash SHA-256.** O banco nunca guarda o código 2FA nem o token de redefinição de senha em texto puro; só o hash (64 caracteres hex). O link de redefinição vale 30 minutos.
+- **Mensagem genérica no login.** E-mail inexistente e senha errada devolvem a mesma mensagem ("Email ou senha incorretos."), para não revelar quais e-mails estão cadastrados. O `forgot-password` segue a mesma ideia.
+- **Convites por e-mail com aceite.** O master convida pelo e-mail de um usuário já cadastrado. O convite fica `PENDING` até ser aceito ou recusado, e o master é notificado nos dois casos. Um índice único parcial (`uq_team_invitations_pending`) impede dois convites pendentes para a mesma pessoa na mesma equipe.
+- **Flyway + `ddl-auto: validate`.** O esquema é versionado em `src/main/resources/db/migration`. O Hibernate não cria nem altera tabelas, só confere se o banco bate com as entidades. Um banco antigo, que já tinha as tabelas, recebe a V1 como *baseline* (`baseline-on-migrate`). Um banco novo executa a V1 e fica com tudo pronto.
+  - **Migrations já aplicadas não podem ser editadas.** Qualquer mudança de esquema vira um arquivo novo: `V2__descricao.sql`, `V3__...`.
+- **Pronto para nuvem.** A porta vem de `PORT`, os headers `X-Forwarded-*` do proxy são respeitados, o CORS aceita várias origens e só o `/actuator/health` do Actuator fica exposto, sem detalhes.
+
+## Deploy (Render)
+
+O deploy usa o `Dockerfile` da raiz: build multi-stage com JDK 21, execução com JRE 21 Alpine, usuário não-root e heap limitado a 75% da memória do container.
+
+### 1. Criar o PostgreSQL
+
+1. No painel do Render: **New → Postgres**.
+2. Escolha nome, região (anote: o Web Service deve ficar na **mesma região**) e plano.
+3. Depois de criado, abra a página do banco e anote em **Connections**: *Hostname*, *Port*, *Database*, *Username* e *Password*.
+
+### 2. Montar o `DB_URL`
+
+O Render mostra uma URL no formato `postgresql://usuario:senha@host:porta/banco`, mas o Spring precisa do formato JDBC, **sem usuário e senha na URL**:
+
+```
+jdbc:postgresql://<Hostname>:<Port>/<Database>
+```
+
+- Use o **Internal Hostname** (ex.: `dpg-xxxxxxxx-a`) quando o Web Service estiver na mesma região. É mais rápido e não sai para a internet.
+- Se usar o host externo (ex.: `dpg-xxxxxxxx-a.oregon-postgres.render.com`), acrescente `?sslmode=require`.
+- Se a porta não aparecer, ela é `5432`.
+
+Usuário e senha vão em `DB_USERNAME` e `DB_PASSWORD`.
+
+### 3. Criar o Web Service
+
+1. **New → Web Service** → conecte o repositório `Kanban-Backend`.
+2. **Language/Runtime:** `Docker` (o Render detecta o `Dockerfile` na raiz).
+3. **Branch:** a branch que será publicada (ex.: `main`).
+4. **Region:** a mesma do banco.
+5. **Health Check Path:** `/actuator/health`.
+6. Configure as variáveis de ambiente abaixo e clique em **Create Web Service**.
+
+| Variável               | Valor                                                                 |
+|------------------------|-----------------------------------------------------------------------|
+| `DB_URL`               | `jdbc:postgresql://<Hostname>:<Port>/<Database>`                      |
+| `DB_USERNAME`          | *Username* do banco no Render                                         |
+| `DB_PASSWORD`          | *Password* do banco no Render                                         |
+| `JWT_SECRET`           | segredo novo e forte (veja abaixo)                                    |
+| `GMAIL_USERNAME`       | conta remetente                                                       |
+| `GMAIL_APP_PASSWORD`   | senha de app do Google                                                |
+| `FRONTEND_URL`         | URL do front na Vercel, ex.: `https://kanban-frontend.vercel.app`     |
+| `CORS_ALLOWED_ORIGINS` | `https://kanban-frontend.vercel.app` (adicione `,http://localhost:5173` se quiser testar o front local contra a API publicada) |
+| `SWAGGER_ENABLED`      | `false` em produção (ou `true` enquanto estiver testando)             |
+
+O `PORT` é definido pelo próprio Render. Não é preciso configurá-lo.
+
+### 4. Gerar o `JWT_SECRET`
+
+Gere um valor novo (não reutilize o local), com pelo menos 32 bytes aleatórios:
+
+```bash
+openssl rand -base64 48
+```
+
+No PowerShell, sem OpenSSL:
+
+```powershell
+$b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
+Trocar o `JWT_SECRET` invalida todos os tokens emitidos (todos precisam logar de novo).
+
+### 5. Conferir
+
+- No log do deploy devem aparecer `Successfully applied 1 migration ... now at version v1` (só no primeiro deploy) e `Started SpringBootKanbanApplication`.
+- `https://<seu-servico>.onrender.com/actuator/health` deve devolver `{"status":"UP"}`.
+- Faça um cadastro e um login de teste **logo no início**, para confirmar que o e-mail do 2FA chega. Alguns provedores bloqueiam SMTP no plano gratuito.
+
+### Observações do plano gratuito
+
+- O serviço "dorme" depois de um tempo sem acesso. A primeira requisição seguinte pode levar de 30 a 60 segundos.
+- O PostgreSQL gratuito do Render expira depois de um período. Confira a data no painel e faça backup antes.
+- Se o SMTP estiver bloqueado, troque para um serviço de e-mail com API HTTP ou com SMTP em outra porta, ajustando `MAIL_HOST`, `MAIL_PORT` e as credenciais.

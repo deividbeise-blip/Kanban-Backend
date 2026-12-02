@@ -95,6 +95,7 @@ public class SecurityConfiguration {
                                 "/api/auth/forgot-password",
                                 "/api/auth/reset-password",
                                 "/api/users/register",
+                                "/actuator/health",
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**"
                         ).permitAll()

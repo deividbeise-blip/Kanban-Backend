@@ -126,6 +126,11 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 | POST   | `/api/teams`                     | Cria equipe; quem cria vira *master* e membro           |
 | GET    | `/api/teams/mine`                | Equipes de que o usuário participa                      |
 | GET    | `/api/team-members/team/{teamId}` | Membros da equipe (só para membros)                    |
+| PUT    | `/api/teams/{teamId}`            | Renomeia a equipe (só o master). Corpo: `{"name": "..."}` |
+| DELETE | `/api/teams/{teamId}`            | Exclui a equipe e tudo dela (só o master) → `204`       |
+| POST   | `/api/teams/{teamId}/transfer-master` | Passa o papel de master a outro membro. Corpo: `{"userId": 5}` |
+| DELETE | `/api/teams/{teamId}/members/{userId}` | Remove um membro (só o master) → `204`           |
+| POST   | `/api/teams/{teamId}/leave`      | Sai da equipe (qualquer membro, menos o master) → `204` |
 
 ### Convites
 
@@ -136,6 +141,7 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 | GET    | `/api/invitations/mine`                    | Convites pendentes recebidos                   |
 | POST   | `/api/invitations/{invitationId}/accept`   | Aceita: o usuário vira membro da equipe        |
 | POST   | `/api/invitations/{invitationId}/decline`  | Recusa o convite                               |
+| DELETE | `/api/teams/{teamId}/invitations/{invitationId}` | Master cancela um convite pendente (status vira `CANCELED`) → `204` |
 
 ### Tasks — `/api/tasks`
 
@@ -167,6 +173,19 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 - **RN10** – Quando uma task é atribuída a alguém, o responsável recebe uma notificação. A exceção é quando o master atribui a task a si mesmo.
 - **2FA condicional** – O código por e-mail só é pedido no primeiro login ou quando o último login foi há mais de **3 dias**. Nos outros casos, o login devolve os tokens direto.
 - Só membros veem as tasks e os membros de uma equipe. Ações de gestão (convidar, criar e excluir tasks) são exclusivas do master.
+
+### Gerenciamento de equipe
+
+| Ação | Quem pode | Regras | Erros |
+|---|---|---|---|
+| **Renomear** | master | Mesmas validações da criação (nome obrigatório, até 100 caracteres) | `403` não é master · `400` nome inválido |
+| **Remover membro** | master | Não pode remover a si mesmo. As tasks do removido na equipe ficam **sem responsável**. O removido recebe uma notificação | `403` · `404` não é membro · `409` remover a si mesmo |
+| **Sair da equipe** | qualquer membro | O master não pode sair enquanto for master. As tasks de quem sai ficam **sem responsável** | `403` não é membro · `409` "Transfira o papel de master antes de sair da equipe." |
+| **Transferir master** | master | O novo master precisa ser outro membro da equipe. O antigo continua como membro comum. O novo master recebe uma notificação | `403` · `400` não é membro · `409` transferir para si mesmo |
+| **Excluir equipe** | master | Apaga tudo numa única transação: notificações das tasks da equipe, tasks, convites, membros e a equipe. Os outros membros recebem uma notificação (sem task) avisando da exclusão | `403` |
+| **Cancelar convite** | master | Só convites `PENDING`. O status vira `CANCELED` (a linha não é apagada), e a pessoa pode ser convidada de novo. Um convite cancelado não pode mais ser aceito | `403` · `404` convite de outra equipe · `409` convite já respondido |
+
+**Tasks sem responsável:** depois de uma saída ou remoção, a task continua no quadro com `userId` e `userName` nulos. Ela pode ser listada e mudar de status normalmente. Para atribuir de novo, o master usa `PUT /api/tasks/{taskId}`, que continua exigindo um responsável membro da equipe.
 
 ## Decisões técnicas
 

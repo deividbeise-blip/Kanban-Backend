@@ -12,6 +12,7 @@ import br.com.devbeise.spring_boot_kanban.database.repository.UserRepository;
 import br.com.devbeise.spring_boot_kanban.dto.NotificationDto;
 import br.com.devbeise.spring_boot_kanban.dto.TeamDto;
 import br.com.devbeise.spring_boot_kanban.dto.TeamInvitationDto;
+import br.com.devbeise.spring_boot_kanban.exception.BusinessRuleException;
 import br.com.devbeise.spring_boot_kanban.exception.DuplicateResourceException;
 import br.com.devbeise.spring_boot_kanban.exception.ResourceNotFoundException;
 import br.com.devbeise.spring_boot_kanban.mapper.TeamInvitationMapper;
@@ -116,11 +117,30 @@ public class TeamInvitationService {
                 user.getName() + " recusou o convite para a equipe " + invitation.getTeam().getName() + ".");
     }
 
+    /** Só o master, só convites PENDING. Não apaga a linha: o status vira CANCELED. */
+    @Transactional
+    public void cancel(Long teamId, Long invitationId, User requester) {
+        teamAccessService.requireMaster(teamId, requester.getId());
+
+        TeamInvitation invitation = invitationRepository.findByIdAndTeamId(invitationId, teamId)
+                .orElseThrow(() -> new ResourceNotFoundException("Convite não encontrado."));
+
+        if (invitation.getStatus() != InvitationStatus.PENDING) {
+            throw new BusinessRuleException("Só convites pendentes podem ser cancelados.");
+        }
+
+        invitation.setStatus(InvitationStatus.CANCELED);
+        invitationRepository.save(invitation);
+    }
+
     // Convite de outra pessoa ou inexistente dá 404: não revela que o id existe
     private TeamInvitation findPendingInvitation(Long invitationId, User user) {
         TeamInvitation invitation = invitationRepository.findByIdAndInvitedUserId(invitationId, user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Convite não encontrado."));
 
+        if (invitation.getStatus() == InvitationStatus.CANCELED) {
+            throw new BusinessRuleException("Este convite foi cancelado.");
+        }
         if (invitation.getStatus() != InvitationStatus.PENDING) {
             throw new DuplicateResourceException("Este convite já foi respondido.");
         }

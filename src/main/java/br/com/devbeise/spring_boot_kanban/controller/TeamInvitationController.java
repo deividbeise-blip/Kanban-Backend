@@ -35,6 +35,15 @@ public class TeamInvitationController {
         return ResponseEntity.ok(invitationService.listPendingByTeam(teamId, user));
     }
 
+    /** Só o master, só convites pendentes (409 nos demais). O status vira CANCELED. */
+    @DeleteMapping("/teams/{teamId}/invitations/{invitationId}")
+    public ResponseEntity<Void> cancel(@PathVariable Long teamId,
+                                       @PathVariable Long invitationId,
+                                       @AuthenticationPrincipal User user) {
+        invitationService.cancel(teamId, invitationId, user);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/invitations/mine")
     public ResponseEntity<List<TeamInvitationDto>> myInvitations(@AuthenticationPrincipal User user) {
         return ResponseEntity.ok(invitationService.listMine(user));

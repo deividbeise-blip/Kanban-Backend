@@ -10,6 +10,7 @@ Ela atende o front-end Angular do repositório **`Kanban-Frontend`**, publicado 
 |-----------------|---------------------------------------------------------------|
 | Linguagem       | Java 21                                                       |
 | Framework       | Spring Boot 4.1 (Web MVC, Security, Data JPA, Mail, Actuator) |
+| E-mail          | API HTTP do Brevo (produção) ou SMTP/Gmail (local)            |
 | Banco de dados  | PostgreSQL + Flyway (migrations)                              |
 | Autenticação    | JWT (jjwt 0.12), BCrypt                                       |
 | Documentação    | springdoc-openapi (Swagger UI)                                |
@@ -43,16 +44,26 @@ CREATE DATABASE kanban;
 | `DB_USERNAME`          | **sim**     | –                                          | `kanban`                                               | Usuário do banco                                                  |
 | `DB_PASSWORD`          | **sim**     | –                                          | `<senha-do-banco>`                                     | Senha do banco                                                    |
 | `JWT_SECRET`           | **sim**     | –                                          | `<string aleatória com 32+ caracteres>`                | Chave HMAC que assina os JWT (mínimo de 32 bytes)                 |
-| `GMAIL_USERNAME`       | **sim**     | –                                          | `minha-conta@gmail.com`                                | Conta remetente dos e-mails (2FA, reset, convites)                |
-| `GMAIL_APP_PASSWORD`   | **sim**     | –                                          | `<senha-de-app-do-google>`                             | Senha de app da conta (não é a senha normal)                      |
+| `BREVO_API_KEY`        | em produção | –                                          | `<chave-da-api-do-brevo>`                              | Com ela, os e-mails saem pela API HTTP do Brevo. Sem ela, usa SMTP |
+| `MAIL_FROM`            | com Brevo   | –                                          | `no-reply@seudominio.com`                              | Remetente verificado no Brevo                                     |
+| `MAIL_FROM_NAME`       | não         | `Kanban`                                   | `Kanban`                                               | Nome do remetente (Brevo)                                         |
+| `GMAIL_USERNAME`       | só no SMTP  | –                                          | `minha-conta@gmail.com`                                | Conta remetente no modo SMTP (local)                              |
+| `GMAIL_APP_PASSWORD`   | só no SMTP  | –                                          | `<senha-de-app-do-google>`                             | Senha de app da conta (não é a senha normal)                      |
 | `MAIL_HOST`            | não         | `smtp.gmail.com`                           | `smtp.gmail.com`                                       | Servidor SMTP                                                     |
 | `MAIL_PORT`            | não         | `587`                                      | `587`                                                  | Porta SMTP (STARTTLS)                                             |
-| `MAIL_TIMEOUT_MS`      | não         | `10000`                                    | `10000`                                                | Timeout de conexão/leitura/escrita do SMTP                        |
+| `MAIL_TIMEOUT_MS`      | não         | `10000`                                    | `10000`                                                | Timeout de conexão e leitura (Brevo e SMTP)                       |
 | `FRONTEND_URL`         | não         | `http://localhost:5173`                    | `https://kanban-frontend.vercel.app`                   | Base dos links enviados por e-mail (ex.: redefinição de senha)    |
 | `CORS_ALLOWED_ORIGINS` | não         | `http://localhost:5173`                    | `https://kanban-frontend.vercel.app,http://localhost:5173` | Origens liberadas no CORS, separadas por vírgula             |
 | `SWAGGER_ENABLED`      | não         | `true`                                     | `false`                                                | Liga/desliga o Swagger UI e o `/v3/api-docs`                      |
 | `JPA_SHOW_SQL`         | não         | `false`                                    | `true`                                                 | Mostra o SQL do Hibernate no log                                  |
 | `PORT`                 | não         | `8080`                                     | `10000`                                                | Porta HTTP (o Render/Railway define sozinho)                      |
+
+**Modos de envio de e-mail** (2FA e redefinição de senha):
+
+- **`BREVO_API_KEY` definida** → API HTTP do Brevo (`POST https://api.brevo.com/v3/smtp/email`). Funciona onde as portas SMTP são bloqueadas, como no Render gratuito. Exige `MAIL_FROM`.
+- **`BREVO_API_KEY` vazia ou ausente** → SMTP via `JavaMailSender` (Gmail por padrão). É o modo do desenvolvimento local.
+
+O log de inicialização mostra qual modo está ativo: `Envio de e-mail configurado via API do Brevo` ou `... via SMTP`.
 
 > Nunca commite valores reais. O `.gitignore` já ignora arquivos `.env`.
 
@@ -82,7 +93,7 @@ docker build -t kanban-backend .
 docker run --rm -p 8080:8080 \
   -e DB_URL=jdbc:postgresql://host.docker.internal:5432/kanban \
   -e DB_USERNAME=... -e DB_PASSWORD=... -e JWT_SECRET=... \
-  -e GMAIL_USERNAME=... -e GMAIL_APP_PASSWORD=... \
+  -e BREVO_API_KEY=... -e MAIL_FROM=... \
   kanban-backend
 ```
 
@@ -166,6 +177,7 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 - **Convites por e-mail com aceite.** O master convida pelo e-mail de um usuário já cadastrado. O convite fica `PENDING` até ser aceito ou recusado, e o master é notificado nos dois casos. Um índice único parcial (`uq_team_invitations_pending`) impede dois convites pendentes para a mesma pessoa na mesma equipe.
 - **Flyway + `ddl-auto: validate`.** O esquema é versionado em `src/main/resources/db/migration`. O Hibernate não cria nem altera tabelas, só confere se o banco bate com as entidades. Um banco antigo, que já tinha as tabelas, recebe a V1 como *baseline* (`baseline-on-migrate`). Um banco novo executa a V1 e fica com tudo pronto.
   - **Migrations já aplicadas não podem ser editadas.** Qualquer mudança de esquema vira um arquivo novo: `V2__descricao.sql`, `V3__...`.
+- **E-mail por API HTTP em produção.** O Render gratuito bloqueia as portas SMTP, então os e-mails saem pela API transacional do Brevo, via HTTPS, usando o `RestClient` do Spring (sem SDK). Sem a chave, o envio cai no SMTP local. Nos dois modos, uma falha vira `MailException`: o login com 2FA responde erro, e o `forgot-password` só registra a falha no log (a resposta continua genérica).
 - **Pronto para nuvem.** A porta vem de `PORT`, os headers `X-Forwarded-*` do proxy são respeitados, o CORS aceita várias origens e só o `/actuator/health` do Actuator fica exposto, sem detalhes.
 
 ## Deploy (Render)
@@ -192,7 +204,17 @@ jdbc:postgresql://<Hostname>:<Port>/<Database>
 
 Usuário e senha vão em `DB_USERNAME` e `DB_PASSWORD`.
 
-### 3. Criar o Web Service
+### 3. Configurar o Brevo (envio de e-mail)
+
+1. Crie uma conta gratuita em [brevo.com](https://www.brevo.com). O plano gratuito tem um limite diário de envios, suficiente para 2FA e redefinição de senha.
+2. **Verifique o remetente.** No menu da conta, vá em **Senders, Domains & Dedicated IPs → Senders → Add a sender**. Informe nome e e-mail e confirme pelo código que o Brevo manda para esse endereço. Esse e-mail será o `MAIL_FROM`.
+   - Um remetente `@gmail.com` funciona, mas pode cair no spam ou ser recusado por políticas DMARC. Com um domínio próprio, autentique-o em **Domains** (registros DKIM/DMARC no DNS) para melhorar a entrega.
+3. **Gere a chave da API.** Vá em **SMTP & API → API Keys → Generate a new API key**, dê um nome (ex.: `kanban-render`) e copie a chave. Ela só aparece uma vez. Ela será a `BREVO_API_KEY`.
+   - Use uma chave de **API** (começa com `xkeysib-`), não a "SMTP key".
+4. Se o Brevo responder `401` com mensagem sobre IP não autorizado, desative a restrição em **Security → Authorised IPs**. O Render não tem IP de saída fixo no plano gratuito.
+5. Contas novas às vezes ficam em análise antes de liberar o envio transacional. Se os e-mails não saírem, confira os avisos no painel do Brevo.
+
+### 4. Criar o Web Service
 
 1. **New → Web Service** → conecte o repositório `Kanban-Backend`.
 2. **Language/Runtime:** `Docker` (o Render detecta o `Dockerfile` na raiz).
@@ -207,15 +229,16 @@ Usuário e senha vão em `DB_USERNAME` e `DB_PASSWORD`.
 | `DB_USERNAME`          | *Username* do banco no Render                                         |
 | `DB_PASSWORD`          | *Password* do banco no Render                                         |
 | `JWT_SECRET`           | segredo novo e forte (veja abaixo)                                    |
-| `GMAIL_USERNAME`       | conta remetente                                                       |
-| `GMAIL_APP_PASSWORD`   | senha de app do Google                                                |
+| `BREVO_API_KEY`        | chave da API do Brevo (`xkeysib-...`)                                 |
+| `MAIL_FROM`            | remetente verificado no Brevo                                         |
+| `MAIL_FROM_NAME`       | `Kanban` (opcional; esse já é o padrão)                               |
 | `FRONTEND_URL`         | URL do front na Vercel, ex.: `https://kanban-frontend.vercel.app`     |
 | `CORS_ALLOWED_ORIGINS` | `https://kanban-frontend.vercel.app` (adicione `,http://localhost:5173` se quiser testar o front local contra a API publicada) |
 | `SWAGGER_ENABLED`      | `false` em produção (ou `true` enquanto estiver testando)             |
 
-O `PORT` é definido pelo próprio Render. Não é preciso configurá-lo.
+O `PORT` é definido pelo próprio Render. Não é preciso configurá-lo. `GMAIL_USERNAME` e `GMAIL_APP_PASSWORD` **não são necessários** no Render.
 
-### 4. Gerar o `JWT_SECRET`
+### 5. Gerar o `JWT_SECRET`
 
 Gere um valor novo (não reutilize o local), com pelo menos 32 bytes aleatórios:
 
@@ -231,14 +254,15 @@ $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create
 
 Trocar o `JWT_SECRET` invalida todos os tokens emitidos (todos precisam logar de novo).
 
-### 5. Conferir
+### 6. Conferir
 
 - No log do deploy devem aparecer `Successfully applied 1 migration ... now at version v1` (só no primeiro deploy) e `Started SpringBootKanbanApplication`.
 - `https://<seu-servico>.onrender.com/actuator/health` deve devolver `{"status":"UP"}`.
-- Faça um cadastro e um login de teste **logo no início**, para confirmar que o e-mail do 2FA chega. Alguns provedores bloqueiam SMTP no plano gratuito.
+- O log deve mostrar `Envio de e-mail configurado via API do Brevo`.
+- Faça um cadastro e um login de teste **logo no início**, para confirmar que o e-mail do 2FA chega. Se não chegar, procure `Brevo recusou o envio de e-mail: status=... resposta=...` no log: a resposta do Brevo diz o motivo (chave inválida, remetente não verificado, IP não autorizado etc.). O envio também aparece em **Transactional → Logs** no painel do Brevo.
 
 ### Observações do plano gratuito
 
 - O serviço "dorme" depois de um tempo sem acesso. A primeira requisição seguinte pode levar de 30 a 60 segundos.
 - O PostgreSQL gratuito do Render expira depois de um período. Confira a data no painel e faça backup antes.
-- Se o SMTP estiver bloqueado, troque para um serviço de e-mail com API HTTP ou com SMTP em outra porta, ajustando `MAIL_HOST`, `MAIL_PORT` e as credenciais.
+- As portas SMTP são bloqueadas no plano gratuito. Por isso, em produção, o envio usa a API HTTP do Brevo (veja o passo 3).

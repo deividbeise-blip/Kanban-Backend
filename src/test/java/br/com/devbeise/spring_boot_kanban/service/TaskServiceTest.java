@@ -1,0 +1,281 @@
+package br.com.devbeise.spring_boot_kanban.service;
+
+import br.com.devbeise.spring_boot_kanban.database.model.Task;
+import br.com.devbeise.spring_boot_kanban.database.model.Team;
+import br.com.devbeise.spring_boot_kanban.database.model.User;
+import br.com.devbeise.spring_boot_kanban.database.repository.NotificationRepository;
+import br.com.devbeise.spring_boot_kanban.database.repository.TaskRepository;
+import br.com.devbeise.spring_boot_kanban.database.repository.TeamMemberRepository;
+import br.com.devbeise.spring_boot_kanban.database.repository.TeamRepository;
+import br.com.devbeise.spring_boot_kanban.database.repository.UserRepository;
+import br.com.devbeise.spring_boot_kanban.dto.NotificationDto;
+import br.com.devbeise.spring_boot_kanban.dto.TaskDto;
+import br.com.devbeise.spring_boot_kanban.dto.UpdateTaskRequestDto;
+import br.com.devbeise.spring_boot_kanban.exception.AccessDeniedBusinessException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.Arrays;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class TaskServiceTest {
+
+    private static final Long TEAM_ID = 10L;
+    private static final Long TASK_ID = 50L;
+
+    @Mock private TaskRepository taskRepository;
+    @Mock private UserRepository userRepository;
+    @Mock private TeamRepository teamRepository;
+    @Mock private TeamMemberRepository teamMemberRepository;
+    @Mock private NotificationRepository notificationRepository;
+    @Mock private TeamAccessService teamAccessService;
+    @Mock private NotificationService notificationService;
+
+    @InjectMocks private TaskService taskService;
+
+    private User master;
+    private User member;
+    private User otherMember;
+    private User outsider;
+    private Team team;
+
+    @BeforeEach
+    void setUp() {
+        master = User.builder().id(1L).name("Ana").build();
+        member = User.builder().id(2L).name("Bruno").build();
+        otherMember = User.builder().id(3L).name("Caio").build();
+        outsider = User.builder().id(99L).name("Zé").build();
+        team = Team.builder().id(TEAM_ID).name("Time A").master(master).build();
+    }
+
+    // ---------- criar ----------
+
+    @Test
+    void memberCreatesTaskForAnotherMemberAndAssigneeIsNotified() {
+        stubTeamMember(otherMember);
+        when(teamRepository.findById(TEAM_ID)).thenReturn(Optional.of(team));
+        when(taskRepository.save(any(Task.class))).thenAnswer(inv -> withId(inv.getArgument(0)));
+
+        TaskDto created = taskService.createTask(newTaskDto(otherMember.getId(), null), member);
+
+        assertEquals(otherMember.getId(), created.getUserId());
+        assertEquals("To do", created.getStatus());
+        verify(teamAccessService).requireMember(TEAM_ID, member.getId());
+        verify(teamAccessService, never()).requireMaster(anyLong(), anyLong());
+        NotificationDto notice = capturedNotification();
+        assertEquals(otherMember.getId(), notice.getUserId());
+        assertEquals(TASK_ID, notice.getTaskId());
+    }
+
+    @Test
+    void noNotificationWhenMemberAssignsTaskToHimself() {
+        stubTeamMember(member);
+        when(teamRepository.findById(TEAM_ID)).thenReturn(Optional.of(team));
+        when(taskRepository.save(any(Task.class))).thenAnswer(inv -> withId(inv.getArgument(0)));
+
+        taskService.createTask(newTaskDto(member.getId(), null), member);
+
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void memberCannotCreateTaskAlreadyDone() {
+        when(teamRepository.existsByIdAndMasterId(TEAM_ID, member.getId())).thenReturn(false);
+
+        assertThrows(AccessDeniedBusinessException.class,
+                () -> taskService.createTask(newTaskDto(member.getId(), "Done"), member));
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void nonMemberCannotCreate() {
+        doThrow(new AccessDeniedBusinessException("x")).when(teamAccessService).requireMember(TEAM_ID, outsider.getId());
+
+        assertThrows(AccessDeniedBusinessException.class,
+                () -> taskService.createTask(newTaskDto(member.getId(), null), outsider));
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void assigneeMustBeTeamMember() {
+        when(teamRepository.findById(TEAM_ID)).thenReturn(Optional.of(team));
+        when(userRepository.findById(outsider.getId())).thenReturn(Optional.of(outsider));
+        when(teamMemberRepository.existsByTeamIdAndUserId(TEAM_ID, outsider.getId())).thenReturn(false);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> taskService.createTask(newTaskDto(outsider.getId(), null), member));
+        verify(taskRepository, never()).save(any());
+    }
+
+    // ---------- editar ----------
+
+    @Test
+    void memberEditsTaskAndNewAssigneeIsNotified() {
+        Task task = existingTask(member, "Doing");
+        stubTeamMember(otherMember);
+        when(taskRepository.save(task)).thenReturn(task);
+
+        TaskDto updated = taskService.updateTask(TASK_ID, editDto(otherMember.getId()), member);
+
+        verify(teamAccessService).requireMember(TEAM_ID, member.getId());
+        assertEquals("Novo título", updated.getTitle());
+        assertEquals(otherMember.getId(), updated.getUserId());
+        assertEquals(otherMember.getId(), capturedNotification().getUserId());
+    }
+
+    @Test
+    void noNotificationWhenEditorTakesTaskForHimself() {
+        Task task = existingTask(otherMember, "To do");
+        stubTeamMember(member);
+        when(taskRepository.save(task)).thenReturn(task);
+
+        taskService.updateTask(TASK_ID, editDto(member.getId()), member);
+
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void noNotificationWhenAssigneeDoesNotChange() {
+        Task task = existingTask(otherMember, "To do");
+        stubTeamMember(otherMember);
+        when(taskRepository.save(task)).thenReturn(task);
+
+        taskService.updateTask(TASK_ID, editDto(otherMember.getId()), member);
+
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void editNeverChangesStatus() {
+        Task task = existingTask(member, "Revision");
+        stubTeamMember(member);
+        when(taskRepository.save(task)).thenReturn(task);
+
+        TaskDto updated = taskService.updateTask(TASK_ID, editDto(member.getId()), member);
+
+        assertEquals("Revision", updated.getStatus());
+        // o DTO de edição nem tem campo de status: status só pelo PATCH /status (RN02)
+        assertFalse(Arrays.stream(UpdateTaskRequestDto.class.getDeclaredFields())
+                .anyMatch(field -> field.getName().equals("status")));
+    }
+
+    @Test
+    void nonMemberCannotEdit() {
+        existingTask(member, "To do");
+        doThrow(new AccessDeniedBusinessException("x")).when(teamAccessService).requireMember(TEAM_ID, outsider.getId());
+
+        assertThrows(AccessDeniedBusinessException.class,
+                () -> taskService.updateTask(TASK_ID, editDto(member.getId()), outsider));
+        verify(taskRepository, never()).save(any());
+    }
+
+    // ---------- excluir ----------
+
+    @Test
+    void memberDeletesTask() {
+        Task task = existingTask(otherMember, "To do");
+
+        taskService.deleteTask(TASK_ID, member);
+
+        verify(teamAccessService).requireMember(TEAM_ID, member.getId());
+        verify(notificationRepository).detachTask(TASK_ID);
+        verify(taskRepository).delete(task);
+    }
+
+    @Test
+    void nonMemberCannotDelete() {
+        existingTask(member, "To do");
+        doThrow(new AccessDeniedBusinessException("x")).when(teamAccessService).requireMember(TEAM_ID, outsider.getId());
+
+        assertThrows(AccessDeniedBusinessException.class, () -> taskService.deleteTask(TASK_ID, outsider));
+        verify(taskRepository, never()).delete(any());
+    }
+
+    // ---------- status (RN02) ----------
+
+    @Test
+    void memberCannotMoveToDone() {
+        Task task = existingTask(member, "Revision");
+        when(teamRepository.existsByIdAndMasterId(TEAM_ID, member.getId())).thenReturn(false);
+
+        assertThrows(AccessDeniedBusinessException.class, () -> taskService.updateStatus(TASK_ID, "Done", member));
+        assertEquals("Revision", task.getStatus());
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void memberMovesBetweenOtherStatuses() {
+        Task task = existingTask(member, "To do");
+        when(taskRepository.save(task)).thenReturn(task);
+
+        assertEquals("Doing", taskService.updateStatus(TASK_ID, "Doing", member).getStatus());
+    }
+
+    @Test
+    void masterMovesToDone() {
+        Task task = existingTask(member, "Revision");
+        when(teamRepository.existsByIdAndMasterId(TEAM_ID, master.getId())).thenReturn(true);
+        when(taskRepository.save(task)).thenReturn(task);
+
+        assertEquals("Done", taskService.updateStatus(TASK_ID, "Done", master).getStatus());
+    }
+
+    @Test
+    void nonMemberCannotMoveStatus() {
+        existingTask(member, "To do");
+        doThrow(new AccessDeniedBusinessException("x")).when(teamAccessService).requireMember(TEAM_ID, outsider.getId());
+
+        assertThrows(AccessDeniedBusinessException.class, () -> taskService.updateStatus(TASK_ID, "Doing", outsider));
+        verify(taskRepository, never()).save(any());
+    }
+
+    // ---------- helpers ----------
+
+    private TaskDto newTaskDto(Long assigneeId, String status) {
+        return TaskDto.builder().title("Task").description("Desc").status(status)
+                .userId(assigneeId).teamId(TEAM_ID).build();
+    }
+
+    private UpdateTaskRequestDto editDto(Long assigneeId) {
+        return new UpdateTaskRequestDto("Novo título", "Nova descrição", assigneeId);
+    }
+
+    private Task existingTask(User assignee, String status) {
+        Task task = Task.builder().id(TASK_ID).title("Task").status(status).team(team).user(assignee).build();
+        when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
+        return task;
+    }
+
+    private void stubTeamMember(User user) {
+        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(teamMemberRepository.existsByTeamIdAndUserId(TEAM_ID, user.getId())).thenReturn(true);
+    }
+
+    private static Task withId(Task task) {
+        task.setId(TASK_ID);
+        return task;
+    }
+
+    private NotificationDto capturedNotification() {
+        ArgumentCaptor<NotificationDto> captor = ArgumentCaptor.forClass(NotificationDto.class);
+        verify(notificationService).createNotification(captor.capture());
+        return captor.getValue();
+    }
+}

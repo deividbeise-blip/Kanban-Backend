@@ -31,4 +31,9 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     @Modifying
     @Query("UPDATE Notification n SET n.task = null WHERE n.task.id = :taskId")
     void detachTask(@Param("taskId") Long taskId);
+
+    /** Usado na exclusão da equipe: apaga as notificações ligadas às tasks dela. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM Notification n WHERE n.task.id IN (SELECT t.id FROM Task t WHERE t.team.id = :teamId)")
+    int deleteAllByTaskTeamId(@Param("teamId") Long teamId);
 }

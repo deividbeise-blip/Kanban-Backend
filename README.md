@@ -147,10 +147,10 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 
 | Método | Rota                  | Descrição                                                     |
 |--------|-----------------------|---------------------------------------------------------------|
-| POST   | `/`                   | Cria task (só o master)                                       |
-| PUT    | `/{taskId}`           | Edita título, descrição e responsável                         |
+| POST   | `/`                   | Cria task (qualquer membro; só o master cria já em `Done`)    |
+| PUT    | `/{taskId}`           | Edita título, descrição e responsável (qualquer membro; não muda status) |
 | PATCH  | `/{taskId}/status?status=` | Move a task entre `To do`, `Doing`, `Revision` e `Done`  |
-| DELETE | `/{taskId}`           | Exclui a task (só o master); notificações antigas são mantidas |
+| DELETE | `/{taskId}`           | Exclui a task (qualquer membro); notificações antigas são mantidas |
 | GET    | `/team/{teamId}?status=` | Lista as tasks da equipe, com filtro opcional por status   |
 
 ### Notificações — `/api/notifications`
@@ -168,11 +168,11 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 
 ## Regras de negócio
 
-- **RN01** – Só o *master* da equipe cria tasks (e só pode atribuí-las a membros da equipe).
-- **RN02** – Só o *master* pode mover uma task para **Done**. Os demais membros movem entre `To do`, `Doing` e `Revision`.
-- **RN10** – Quando uma task é atribuída a alguém, o responsável recebe uma notificação. A exceção é quando o master atribui a task a si mesmo.
+- **RN01** – Qualquer **membro** da equipe cria, edita e exclui tasks. O responsável pode ser qualquer membro da equipe.
+- **RN02** – Só o *master* pode pôr uma task em **Done**, seja pelo `PATCH /status`, seja criando a task já com esse status. Os demais membros movem entre `To do`, `Doing` e `Revision`. A edição (`PUT`) não altera o status.
+- **RN10** – Quando alguém recebe uma task (na criação ou quando a edição troca o responsável), recebe uma notificação. A exceção é quando quem fez a ação é o próprio responsável.
 - **2FA condicional** – O código por e-mail só é pedido no primeiro login ou quando o último login foi há mais de **3 dias**. Nos outros casos, o login devolve os tokens direto.
-- Só membros veem as tasks e os membros de uma equipe. Ações de gestão (convidar, criar e excluir tasks) são exclusivas do master.
+- Só membros veem e mexem nas tasks e nos membros de uma equipe; quem não é membro recebe `403`. A gestão da equipe (renomear, convidar, remover membros, transferir master, excluir) é exclusiva do master.
 
 ### Gerenciamento de equipe
 

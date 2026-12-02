@@ -37,12 +37,15 @@ public class TaskService {
     private final TeamAccessService teamAccessService;
     private final NotificationService notificationService;
 
+    /** RN01: qualquer membro da equipe cria; o responsável precisa ser membro. */
     @Transactional
     public TaskDto createTask(TaskDto dto, User requester) {
-        teamAccessService.requireMaster(dto.getTeamId(), requester.getId());
+        teamAccessService.requireMember(dto.getTeamId(), requester.getId());
 
         String status = (dto.getStatus() == null || dto.getStatus().isBlank()) ? STATUS_TODO : dto.getStatus();
         validateStatus(status);
+        // RN02 também na criação: senão um membro comum criaria a task direto em "Done".
+        requireMasterForDone(dto.getTeamId(), status, requester);
 
         Team team = teamRepository.findById(dto.getTeamId())
                 .orElseThrow(() -> new ResourceNotFoundException("Equipe não encontrada."));
@@ -62,15 +65,15 @@ public class TaskService {
     }
 
     /**
-     * Edita título, descrição e responsável. Status fica no PATCH /status
-     * (regras de movimentação) e a equipe não muda.
+     * RN01: qualquer membro edita título, descrição e responsável. Status fica no
+     * PATCH /status (RN02) e a equipe não muda.
      */
     @Transactional
     public TaskDto updateTask(Long taskId, UpdateTaskRequestDto dto, User requester) {
         Task task = findTask(taskId);
         Long teamId = teamIdOf(task);
 
-        teamAccessService.requireMaster(teamId, requester.getId());
+        teamAccessService.requireMember(teamId, requester.getId());
 
         User newAssignee = findTeamMember(teamId, dto.getUserId());
         boolean assigneeChanged = task.getUser() == null || !task.getUser().getId().equals(newAssignee.getId());
@@ -95,20 +98,18 @@ public class TaskService {
         Long teamId = teamIdOf(task);
 
         teamAccessService.requireMember(teamId, requester.getId());
-
-        if (STATUS_DONE.equals(status) && !teamRepository.existsByIdAndMasterId(teamId, requester.getId())) {
-            throw new AccessDeniedBusinessException("Apenas o master da equipe pode mover uma task para 'Done'.");
-        }
+        requireMasterForDone(teamId, status, requester);
 
         task.setStatus(status);
         return TaskMapper.toDto(taskRepository.save(task));
     }
 
+    /** RN01: qualquer membro da equipe exclui. */
     @Transactional
     public void deleteTask(Long taskId, User requester) {
         Task task = findTask(taskId);
 
-        teamAccessService.requireMaster(teamIdOf(task), requester.getId());
+        teamAccessService.requireMember(teamIdOf(task), requester.getId());
 
         notificationRepository.detachTask(task.getId());
         taskRepository.delete(task);
@@ -150,7 +151,14 @@ public class TaskService {
         return user;
     }
 
-    // RN10: avisa o responsável, exceto quando o master atribui a task a si mesmo.
+    // RN02: só o master põe uma task em "Done".
+    private void requireMasterForDone(Long teamId, String status, User requester) {
+        if (STATUS_DONE.equals(status) && !teamRepository.existsByIdAndMasterId(teamId, requester.getId())) {
+            throw new AccessDeniedBusinessException("Apenas o master da equipe pode mover uma task para 'Done'.");
+        }
+    }
+
+    // RN10: avisa o responsável, exceto quando quem fez a ação é o próprio responsável.
     private void notifyAssignee(Task task, User assignee, User requester) {
         if (assignee.getId().equals(requester.getId())) {
             return;

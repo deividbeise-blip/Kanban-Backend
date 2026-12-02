@@ -9,7 +9,7 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    show-sql: ${JPA_SHOW_SQL:false}
     open-in-view: false
   flyway:
     enabled: true
@@ -18,8 +18,8 @@ spring:
     baseline-on-migrate: true
     baseline-version: 1
   mail:
-    host: smtp.gmail.com
-    port: 587
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
     username: ${GMAIL_USERNAME}
     password: ${GMAIL_APP_PASSWORD}
     properties:
@@ -28,9 +28,16 @@ spring:
           auth: true
           starttls:
             enable: true
+          # Falha rápido se a porta SMTP estiver bloqueada, em vez de travar a requisição.
+          connectiontimeout: ${MAIL_TIMEOUT_MS:10000}
+          timeout: ${MAIL_TIMEOUT_MS:10000}
+          writetimeout: ${MAIL_TIMEOUT_MS:10000}
 
 server:
-  port: 8080
+  # Render/Railway definem a porta pela variável PORT.
+  port: ${PORT:8080}
+  # Atrás do proxy do provedor: respeita X-Forwarded-Proto/Host.
+  forward-headers-strategy: framework
 
 jwt:
   secret: ${JWT_SECRET}
@@ -40,6 +47,7 @@ jwt:
 app:
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
   cors:
+    # Uma ou mais origens separadas por vírgula (espaços são ignorados).
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
 
 springdoc:

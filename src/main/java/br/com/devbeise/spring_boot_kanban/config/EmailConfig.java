@@ -8,6 +8,7 @@ import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.http.client.BufferingClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
@@ -40,9 +41,10 @@ public class EmailConfig {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(timeout);
 
+        // Buffering: envia Content-Length em vez de corpo "chunked" (mais compatível com APIs e proxies).
         RestClient.Builder builder = RestClient.builder()
                 .baseUrl(baseUrl)
-                .requestFactory(requestFactory);
+                .requestFactory(new BufferingClientHttpRequestFactory(requestFactory));
 
         return new BrevoEmailClient(builder, apiKey.trim(), fromEmail.trim(), fromName);
     }

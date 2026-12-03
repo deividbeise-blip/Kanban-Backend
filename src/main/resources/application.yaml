@@ -6,6 +6,12 @@ spring:
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
+    # Neon free só suspende sem conexões abertas: o pool fecha as ociosas e não faz keepalive.
+    hikari:
+      minimum-idle: 0
+      maximum-pool-size: 5
+      idle-timeout: 60000
+      keepalive-time: 0
   jpa:
     hibernate:
       ddl-auto: validate

@@ -34,6 +34,19 @@ public class UserService {
         return UserMapper.toDto(userRepository.save(user));
     }
 
+    /**
+     * Creates a user authenticated by Google. There is no password: the user can set one
+     * later through the password reset flow.
+     */
+    @Transactional
+    public User registerGoogleUser(String name, String email) {
+        User user = User.builder()
+                .name(name)
+                .email(email)
+                .build();
+        return userRepository.save(user);
+    }
+
     @Transactional(readOnly = true)
     public UserDto findById(Long id) {
         User user = userRepository.findById(id)

@@ -89,6 +89,7 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/api/auth/login",
+                                "/api/auth/google",
                                 "/api/auth/verify-2fa",
                                 "/api/auth/refresh",
                                 "/api/auth/resend-2fa",

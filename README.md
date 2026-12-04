@@ -52,6 +52,7 @@ CREATE DATABASE kanban;
 | `MAIL_HOST`            | não         | `smtp.gmail.com`                           | `smtp.gmail.com`                                       | Servidor SMTP                                                     |
 | `MAIL_PORT`            | não         | `587`                                      | `587`                                                  | Porta SMTP (STARTTLS)                                             |
 | `MAIL_TIMEOUT_MS`      | não         | `10000`                                    | `10000`                                                | Timeout de conexão e leitura (Brevo e SMTP)                       |
+| `GOOGLE_CLIENT_ID`     | for Google sign-in | –                                   | `<id>.apps.googleusercontent.com`                      | OAuth client ID used by the frontend. Google ID tokens must have it as audience. Without it, `/api/auth/google` rejects every token |
 | `FRONTEND_URL`         | não         | `http://localhost:5173`                    | `https://kanban-frontend.vercel.app`                   | Base dos links enviados por e-mail (ex.: redefinição de senha)    |
 | `CORS_ALLOWED_ORIGINS` | não         | `http://localhost:5173`                    | `https://kanban-frontend.vercel.app,http://localhost:5173` | Origens liberadas no CORS, separadas por vírgula             |
 | `SWAGGER_ENABLED`      | não         | `true`                                     | `false`                                                | Liga/desliga o Swagger UI e o `/v3/api-docs`                      |
@@ -106,6 +107,7 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 | Método | Rota               | Acesso  | Descrição                                                                 |
 |--------|--------------------|---------|---------------------------------------------------------------------------|
 | POST   | `/login`           | pública | E-mail e senha. Devolve os tokens ou `requiresTwoFactor: true`            |
+| POST   | `/google`          | pública | Sign in with Google. Body: `{"idToken": "..."}`. Returns the tokens directly (no 2FA) |
 | POST   | `/verify-2fa`      | pública | Confere o código de 6 dígitos enviado por e-mail e devolve os tokens      |
 | POST   | `/resend-2fa`      | pública | Reenvia o código 2FA (respeita o cooldown)                                |
 | POST   | `/forgot-password` | pública | Envia o link de redefinição de senha (resposta sempre genérica)           |
@@ -192,6 +194,10 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 - **JWT stateless com access e refresh token.** O access token dura 1 hora e o refresh token, 3 dias. Nada fica guardado no servidor: o `/refresh` valida a assinatura e a validade e emite um par novo. Por isso não existe mais a tabela `refresh_tokens`.
 - **2FA com limite de tentativas e cooldown.** O código de 6 dígitos vale 15 minutos e aceita até **5 tentativas**. Depois disso, é invalidado. O reenvio só é permitido **60 segundos** depois do último envio.
 - **Tokens de verificação guardados como hash SHA-256.** O banco nunca guarda o código 2FA nem o token de redefinição de senha em texto puro; só o hash (64 caracteres hex). O link de redefinição vale 30 minutos.
+- **Sign in with Google.** The frontend gets an ID token from Google Identity Services and sends it to `POST /api/auth/google`. The backend verifies it with Spring Security's `NimbusJwtDecoder` against Google's public keys (`https://www.googleapis.com/oauth2/v3/certs`), checking the signature, the issuer (`accounts.google.com` or `https://accounts.google.com`), the audience (`GOOGLE_CLIENT_ID`), the expiration and `email_verified = true`. Any failure returns `401`.
+  - If the email already exists, that user is signed in. Otherwise a user is created with Google's name and email and **no password**.
+  - There is no email 2FA step: Google already authenticated the user.
+  - A user without a password cannot use `/login` (it returns `401` with a message pointing to Google sign-in). They can set a password through `forgot-password`/`reset-password`.
 - **Mensagem genérica no login.** E-mail inexistente e senha errada devolvem a mesma mensagem ("Email ou senha incorretos."), para não revelar quais e-mails estão cadastrados. O `forgot-password` segue a mesma ideia.
 - **Convites por e-mail com aceite.** O master convida pelo e-mail de um usuário já cadastrado. O convite fica `PENDING` até ser aceito ou recusado, e o master é notificado nos dois casos. Um índice único parcial (`uq_team_invitations_pending`) impede dois convites pendentes para a mesma pessoa na mesma equipe.
 - **Flyway + `ddl-auto: validate`.** O esquema é versionado em `src/main/resources/db/migration`. O Hibernate não cria nem altera tabelas, só confere se o banco bate com as entidades. Um banco antigo, que já tinha as tabelas, recebe a V1 como *baseline* (`baseline-on-migrate`). Um banco novo executa a V1 e fica com tudo pronto.
@@ -254,6 +260,7 @@ Usuário e senha vão em `DB_USERNAME` e `DB_PASSWORD`.
 | `FRONTEND_URL`         | URL do front na Vercel, ex.: `https://kanban-frontend.vercel.app`     |
 | `CORS_ALLOWED_ORIGINS` | `https://kanban-frontend.vercel.app` (adicione `,http://localhost:5173` se quiser testar o front local contra a API publicada) |
 | `SWAGGER_ENABLED`      | `false` em produção (ou `true` enquanto estiver testando)             |
+| `GOOGLE_CLIENT_ID`     | OAuth client ID from Google Cloud Console (same one the frontend uses) |
 
 O `PORT` é definido pelo próprio Render. Não é preciso configurá-lo. `GMAIL_USERNAME` e `GMAIL_APP_PASSWORD` **não são necessários** no Render.
 

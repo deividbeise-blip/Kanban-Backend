@@ -29,6 +29,10 @@ public class AuthService {
     private static final String GENERIC_LOGIN_ERROR = "Email ou senha incorretos.";
     private static final String INVALID_REFRESH_ERROR = "Refresh token inválido ou expirado.";
     private static final String INVALID_CODE_ERROR = "Código inválido ou expirado.";
+    private static final String PASSWORD_NOT_SET_ERROR =
+            "Esta conta foi criada com o Google e não tem senha. Entre com o Google ou defina uma senha em \"Esqueci minha senha\".";
+    private static final String UNVERIFIED_GOOGLE_EMAIL_ERROR = "O e-mail da conta Google não foi verificado.";
+    private static final int MAX_NAME_LENGTH = 100;
     private static final int TWO_FACTOR_INTERVAL_DAYS = 3;
     private static final int CODE_BOUND = 1_000_000;
     private static final int RESET_TOKEN_BYTES = 32;
@@ -40,12 +44,20 @@ public class AuthService {
     private final UserService userService;
     private final VerificationTokenService verificationTokenService;
     private final EmailService emailService;
+    private final GoogleIdTokenVerifier googleIdTokenVerifier;
 
     @Value("${app.frontend-url}")
     private String frontendUrl;
 
     @Transactional
     public LoginResponseDto login(LoginRequestDto request) {
+        // Users created through Google have no password until they set one via password reset.
+        userRepository.findByEmail(request.getEmail())
+                .filter(existing -> existing.getPassword() == null)
+                .ifPresent(existing -> {
+                    throw new InvalidCredentialsException(PASSWORD_NOT_SET_ERROR);
+                });
+
         try {
             authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(request.getEmail(), request.getPassword())
@@ -66,6 +78,25 @@ public class AuthService {
                     .message("Verifique o código enviado para seu email.")
                     .build();
         }
+
+        return issueTokens(user);
+    }
+
+    /**
+     * Signs in with a Google ID token. Google already authenticated the user and verified
+     * the email, so the email 2FA step is skipped and the tokens are issued directly.
+     * An unknown email gets a new account without a password.
+     */
+    @Transactional
+    public LoginResponseDto loginWithGoogle(GoogleLoginRequestDto request) {
+        GoogleUserInfo googleUser = googleIdTokenVerifier.verify(request.getIdToken());
+
+        if (!googleUser.emailVerified()) {
+            throw new InvalidTokenException(UNVERIFIED_GOOGLE_EMAIL_ERROR);
+        }
+
+        User user = userRepository.findByEmail(googleUser.email())
+                .orElseGet(() -> userService.registerGoogleUser(displayName(googleUser), googleUser.email()));
 
         return issueTokens(user);
     }
@@ -175,6 +206,16 @@ public class AuthService {
                 .refreshToken(tokenProvider.gerarRefreshToken(user.getUsername()))
                 .message("Login realizado com sucesso.")
                 .build();
+    }
+
+    // The name column is NOT NULL and limited to 100 characters; Google may omit the name claim.
+    private static String displayName(GoogleUserInfo googleUser) {
+        String name = googleUser.name();
+        if (name == null || name.isBlank()) {
+            name = googleUser.email().split("@", 2)[0];
+        }
+        name = name.strip();
+        return name.length() > MAX_NAME_LENGTH ? name.substring(0, MAX_NAME_LENGTH) : name;
     }
 
     private String generateCode() {

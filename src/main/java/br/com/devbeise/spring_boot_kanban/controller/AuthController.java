@@ -21,6 +21,11 @@ public class AuthController {
         return ResponseEntity.ok(authService.login(dto));
     }
 
+    @PostMapping("/google")
+    public ResponseEntity<LoginResponseDto> loginWithGoogle(@RequestBody @Valid GoogleLoginRequestDto dto) {
+        return ResponseEntity.ok(authService.loginWithGoogle(dto));
+    }
+
     @PostMapping("/verify-2fa")
     public ResponseEntity<LoginResponseDto> verifyTwoFactor(@RequestBody @Valid TwoFactorVerifyDto dto) {
         return ResponseEntity.ok(authService.verifyTwoFactor(dto));

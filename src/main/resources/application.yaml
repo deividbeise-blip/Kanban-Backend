@@ -79,6 +79,9 @@ app:
       api-key: ${BREVO_API_KEY:}
       base-url: ${BREVO_BASE_URL:https://api.brevo.com}
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
+  google:
+    # OAuth client ID of the frontend (Google Identity Services); ID tokens must have it as audience.
+    client-id: ${GOOGLE_CLIENT_ID:}
   cors:
     # Uma ou mais origens separadas por vírgula (espaços são ignorados).
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}

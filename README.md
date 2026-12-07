@@ -98,6 +98,62 @@ docker run --rm -p 8080:8080 \
   kanban-backend
 ```
 
+## Running locally with Docker
+
+The `docker-compose.yml` at the repository root starts PostgreSQL 18 and the backend together. You don't need JDK, Maven or PostgreSQL installed.
+
+### Prerequisites
+
+- Docker with Docker Compose v2 (Docker Desktop on Windows/macOS, Docker Engine + compose plugin on Linux)
+- Free ports `8080` (API) and `5432` (PostgreSQL). If `5432` is taken, set `POSTGRES_HOST_PORT` in `.env`
+
+### 1. Create your `.env`
+
+```bash
+cp .env.example .env          # Linux/macOS/Git Bash
+copy .env.example .env        # Windows cmd
+```
+
+Edit `.env` and at least set `DB_PASSWORD` and `JWT_SECRET` (32+ bytes, e.g. `openssl rand -base64 48`). `.env` is git-ignored. Never commit real secrets.
+
+Inside Compose, `DB_URL` always points at the `postgres` service, so the `DB_URL` value in `.env` is only used when you run the app outside Docker.
+
+> Variables already set in your shell (e.g. `DB_PASSWORD`) take precedence over `.env` for `DB_USERNAME`, `DB_PASSWORD`, `POSTGRES_DB` and `POSTGRES_HOST_PORT`. Postgres and the backend always receive the same values, but the database volume keeps the password it was created with. If you change it, reset the volume (see below).
+
+### 2. Start
+
+```bash
+docker compose up --build
+```
+
+The backend waits for PostgreSQL to be healthy (`pg_isready`), then Flyway applies the migrations. When it's up:
+
+- API: `http://localhost:8080`
+- Ping: `http://localhost:8080/ping` → `pong`
+- Swagger UI: `http://localhost:8080/swagger-ui/index.html`
+
+Add `-d` to run in the background and `docker compose logs -f backend` to follow the logs.
+
+### 3. Stop
+
+```bash
+docker compose down
+```
+
+The data stays in the `postgres-data` named volume and is still there next time you start.
+
+### 4. Reset the database
+
+```bash
+docker compose down -v
+```
+
+`-v` removes the `postgres-data` volume. The next `docker compose up` creates an empty database and Flyway runs all migrations again.
+
+### Tests
+
+With Docker running, `./mvnw test` also runs the integration tests (`SpringBootKanbanApplicationTests`, `TeamManagementIntegrationTest`). They start a throwaway `postgres:18-alpine` with Testcontainers and don't need the Compose stack. Without Docker they are skipped.
+
 ## Endpoints
 
 Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Bearer <accessToken>`.

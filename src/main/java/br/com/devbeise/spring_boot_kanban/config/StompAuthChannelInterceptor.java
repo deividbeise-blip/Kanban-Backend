@@ -29,7 +29,8 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>CONNECT: requires "Authorization: Bearer &lt;access token&gt;", validated with the same
  *       TokenProvider as the REST API. The user is loaded once and kept on the session.</li>
- *   <li>SUBSCRIBE: only /topic/teams/{teamId}/chat (members only) and /user/queue/errors.</li>
+ *   <li>SUBSCRIBE: only /topic/teams/{teamId}/chat and /topic/teams/{teamId}/board (members only)
+ *       and /user/queue/errors.</li>
  *   <li>SEND: only /app/teams/{teamId}/chat (members only). Sending straight to a broker
  *       destination is refused, so every message goes through ChatController.</li>
  * </ul>
@@ -45,7 +46,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final String AUTHORIZATION_HEADER = "Authorization";
     private static final String BEARER_PREFIX = "Bearer ";
 
-    static final Pattern TEAM_CHAT_TOPIC = Pattern.compile("^/topic/teams/(\\d+)/chat$");
+    // Team topics a member may subscribe to: the chat and the board. Clients never SEND to the board.
+    static final Pattern TEAM_TOPIC = Pattern.compile("^/topic/teams/(\\d+)/(chat|board)$");
     static final Pattern TEAM_CHAT_SEND = Pattern.compile("^/app/teams/(\\d+)/chat$");
     static final String USER_ERROR_QUEUE = "/user/queue/errors";
 
@@ -100,7 +102,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         if (USER_ERROR_QUEUE.equals(destination)) {
             return;
         }
-        Matcher matcher = destination == null ? null : TEAM_CHAT_TOPIC.matcher(destination);
+        Matcher matcher = destination == null ? null : TEAM_TOPIC.matcher(destination);
         if (matcher == null || !matcher.matches()) {
             throw reject(message, DESTINATION_NOT_ALLOWED_MESSAGE, "subscribe to " + destination);
         }

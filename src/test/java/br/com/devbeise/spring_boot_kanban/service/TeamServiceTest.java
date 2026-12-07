@@ -8,6 +8,8 @@ import br.com.devbeise.spring_boot_kanban.database.repository.TaskRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamInvitationRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamMemberRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamRepository;
+import br.com.devbeise.spring_boot_kanban.dto.BoardEventDto;
+import br.com.devbeise.spring_boot_kanban.dto.BoardEventType;
 import br.com.devbeise.spring_boot_kanban.dto.NotificationDto;
 import br.com.devbeise.spring_boot_kanban.dto.TeamDto;
 import br.com.devbeise.spring_boot_kanban.exception.AccessDeniedBusinessException;
@@ -20,11 +22,14 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -47,6 +52,7 @@ class TeamServiceTest {
     @Mock private NotificationRepository notificationRepository;
     @Mock private TeamAccessService teamAccessService;
     @Mock private NotificationService notificationService;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks private TeamService teamService;
 
@@ -139,11 +145,31 @@ class TeamServiceTest {
     }
 
     @Test
+    void deletePublishesTeamDeletedAfterRemovingData() {
+        when(teamRepository.findById(TEAM_ID)).thenReturn(Optional.of(team));
+
+        teamService.deleteTeam(TEAM_ID, master);
+
+        InOrder order = inOrder(teamRepository, eventPublisher);
+        order.verify(teamRepository).deleteById(TEAM_ID);
+        ArgumentCaptor<BoardEventDto> captor = ArgumentCaptor.forClass(BoardEventDto.class);
+        order.verify(eventPublisher).publishEvent(captor.capture());
+        BoardEventDto event = captor.getValue();
+        assertEquals(BoardEventType.TEAM_DELETED, event.getType());
+        assertEquals(TEAM_ID, event.getTeamId());
+        assertEquals(master.getId(), event.getActorId());
+        assertNull(event.getTaskId());
+        assertNull(event.getTask());
+        assertNotNull(event.getTimestamp());
+    }
+
+    @Test
     void deleteFailsForNonMasterWithoutTouchingData() {
         doThrow(new AccessDeniedBusinessException("x")).when(teamAccessService).requireMaster(TEAM_ID, member.getId());
 
         assertThrows(AccessDeniedBusinessException.class, () -> teamService.deleteTeam(TEAM_ID, member));
-        verifyNoInteractions(notificationRepository, taskRepository, invitationRepository, notificationService);
+        verifyNoInteractions(notificationRepository, taskRepository, invitationRepository, notificationService,
+                eventPublisher);
         verify(teamRepository, never()).deleteById(any());
     }
 }

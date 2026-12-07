@@ -8,6 +8,7 @@ import br.com.devbeise.spring_boot_kanban.database.repository.TaskRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamMemberRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.UserRepository;
+import br.com.devbeise.spring_boot_kanban.dto.BoardEventDto;
 import br.com.devbeise.spring_boot_kanban.dto.NotificationDto;
 import br.com.devbeise.spring_boot_kanban.dto.TaskDto;
 import br.com.devbeise.spring_boot_kanban.dto.UpdateTaskRequestDto;
@@ -15,6 +16,7 @@ import br.com.devbeise.spring_boot_kanban.exception.AccessDeniedBusinessExceptio
 import br.com.devbeise.spring_boot_kanban.exception.ResourceNotFoundException;
 import br.com.devbeise.spring_boot_kanban.mapper.TaskMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +38,8 @@ public class TaskService {
     private final NotificationRepository notificationRepository;
     private final TeamAccessService teamAccessService;
     private final NotificationService notificationService;
+    // Board events are sent to WebSocket subscribers only after commit (BoardEventBroadcaster).
+    private final ApplicationEventPublisher eventPublisher;
 
     /** RN01: qualquer membro da equipe cria; o responsável precisa ser membro. */
     @Transactional
@@ -61,7 +65,9 @@ public class TaskService {
 
         notifyAssignee(savedTask, assignee, requester);
 
-        return TaskMapper.toDto(savedTask);
+        BoardEventDto event = BoardEventDto.taskCreated(savedTask, requester.getId());
+        eventPublisher.publishEvent(event);
+        return event.getTask();
     }
 
     /**
@@ -87,7 +93,9 @@ public class TaskService {
             notifyAssignee(savedTask, newAssignee, requester);
         }
 
-        return TaskMapper.toDto(savedTask);
+        BoardEventDto event = BoardEventDto.taskUpdated(savedTask, requester.getId());
+        eventPublisher.publishEvent(event);
+        return event.getTask();
     }
 
     @Transactional
@@ -101,18 +109,23 @@ public class TaskService {
         requireMasterForDone(teamId, status, requester);
 
         task.setStatus(status);
-        return TaskMapper.toDto(taskRepository.save(task));
+        BoardEventDto event = BoardEventDto.taskMoved(taskRepository.save(task), requester.getId());
+        eventPublisher.publishEvent(event);
+        return event.getTask();
     }
 
     /** RN01: qualquer membro da equipe exclui. */
     @Transactional
     public void deleteTask(Long taskId, User requester) {
         Task task = findTask(taskId);
+        Long teamId = teamIdOf(task);
 
-        teamAccessService.requireMember(teamIdOf(task), requester.getId());
+        teamAccessService.requireMember(teamId, requester.getId());
 
         notificationRepository.detachTask(task.getId());
         taskRepository.delete(task);
+
+        eventPublisher.publishEvent(BoardEventDto.taskDeleted(teamId, task.getId(), requester.getId()));
     }
 
     @Transactional(readOnly = true)

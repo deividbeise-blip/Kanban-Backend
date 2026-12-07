@@ -1,0 +1,45 @@
+# Local development stack: PostgreSQL + the backend built from the Dockerfile.
+# Usage: cp .env.example .env && docker compose up --build
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kanban}
+      POSTGRES_USER: ${DB_USERNAME:-kanban}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-kanban}
+    ports:
+      # Exposed on the host so you can connect with psql or an IDE; change the left side if 5432 is taken.
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18+ images store data under /var/lib/postgresql/<major>, so mount the parent directory.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # Inside the compose network the database is reachable by its service name.
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-kanban}
+      # Same interpolated values as the postgres service, so both always agree even if
+      # DB_USERNAME/DB_PASSWORD are also set in your shell (shell variables win over .env).
+      DB_USERNAME: ${DB_USERNAME:-kanban}
+      DB_PASSWORD: ${DB_PASSWORD:-kanban}
+    ports:
+      - "8080:8080"
+
+volumes:
+  postgres-data:

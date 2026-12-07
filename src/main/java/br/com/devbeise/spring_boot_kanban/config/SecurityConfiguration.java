@@ -98,6 +98,8 @@ public class SecurityConfiguration {
                                 "/api/users/register",
                                 "/actuator/health",
                                 "/ping",
+                                // WebSocket handshake only; the JWT is checked on the STOMP CONNECT frame.
+                                "/ws",
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**"
                         ).permitAll()

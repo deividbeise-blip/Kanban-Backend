@@ -218,6 +218,52 @@ Todas as rotas, exceto as marcadas como **públicas**, exigem `Authorization: Be
 | GET    | `/`           | Notificações do usuário logado         |
 | PATCH  | `/{id}/read`  | Marca uma notificação como lida        |
 
+### Team chat (WebSocket + STOMP)
+
+Real-time text chat per team. Only team members can read or send messages. Text only: no editing, deleting or attachments.
+
+**Endpoint:** `ws://<host>/ws` (`wss://` in production). It's native WebSocket with no SockJS fallback, speaking STOMP 1.2 over the in-memory simple broker. Allowed origins come from `CORS_ALLOWED_ORIGINS`, the same setting the REST API uses.
+
+**Authentication:** send the access token on the STOMP `CONNECT` frame (browsers can't set headers on the WebSocket handshake itself):
+
+```
+CONNECT
+Authorization:Bearer <accessToken>
+```
+
+A missing, invalid or expired token, or a refresh token, gets a STOMP `ERROR` frame (`message: Token de acesso ausente ou inválido.`) and the connection is closed. After the access token expires, an open connection stays open. Reconnect with a fresh token when you refresh it.
+
+**Destinations:**
+
+| Frame       | Destination                     | Who     | Description |
+|-------------|---------------------------------|---------|-------------|
+| `SUBSCRIBE` | `/topic/teams/{teamId}/chat`    | members | Receives every new message of the team |
+| `SEND`      | `/app/teams/{teamId}/chat`      | members | Sends a message. Body (JSON): `{"content": "..."}` |
+| `SUBSCRIBE` | `/user/queue/errors`            | any authenticated user | Validation errors for messages you sent, e.g. `{"message": "A mensagem não pode estar vazia."}` |
+
+Messages broadcast on `/topic/teams/{teamId}/chat`:
+
+```json
+{ "id": 42, "teamId": 7, "senderId": 3, "senderName": "Ana", "content": "Hi team", "createdAt": "2026-12-07T04:12:30.123456Z" }
+```
+
+- `content` is trimmed and must be 1 to 2000 characters. Invalid content is reported on `/user/queue/errors` and the connection stays open.
+- A non-member subscribing or sending, or any other destination (including `SEND` straight to `/topic/...`), gets an `ERROR` frame and the connection is closed.
+
+**History (REST):**
+
+| Method | Route | Description |
+|--------|-------|-------------|
+| GET | `/api/teams/{teamId}/messages?before={messageId}&size={n}` | Members only (`403` otherwise). Without `before`, returns the latest messages. With `before`, returns messages older than that message. `size` defaults to `50`, max `100`. `404` if `before` is not a message of this team |
+
+```json
+{ "messages": [ /* oldest -> newest */ ], "nextCursor": 13, "hasMore": true }
+```
+
+To load older messages, call again with `before=nextCursor` until `hasMore` is `false`.
+
+Messages are stored in `chat_messages` (migration `V3`). Deleting a team deletes its messages (`ON DELETE CASCADE`). The chat holds no database connection per WebSocket session and uses no polling or scheduled jobs. Connections are borrowed only for short queries: `CONNECT` loads the user once, `SUBSCRIBE` checks membership, and `SEND` checks membership (in the STOMP interceptor and again in the service) and inserts the message.
+
 ### Health check
 
 | Método | Rota               | Acesso  | Descrição                                          |

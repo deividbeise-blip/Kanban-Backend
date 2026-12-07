@@ -8,6 +8,8 @@ import br.com.devbeise.spring_boot_kanban.database.repository.TaskRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamMemberRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.UserRepository;
+import br.com.devbeise.spring_boot_kanban.dto.BoardEventDto;
+import br.com.devbeise.spring_boot_kanban.dto.BoardEventType;
 import br.com.devbeise.spring_boot_kanban.dto.NotificationDto;
 import br.com.devbeise.spring_boot_kanban.dto.TaskDto;
 import br.com.devbeise.spring_boot_kanban.dto.UpdateTaskRequestDto;
@@ -19,12 +21,15 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.Arrays;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -47,6 +52,7 @@ class TaskServiceTest {
     @Mock private NotificationRepository notificationRepository;
     @Mock private TeamAccessService teamAccessService;
     @Mock private NotificationService notificationService;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks private TaskService taskService;
 
@@ -111,6 +117,7 @@ class TaskServiceTest {
         assertThrows(AccessDeniedBusinessException.class,
                 () -> taskService.createTask(newTaskDto(member.getId(), null), outsider));
         verify(taskRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -184,6 +191,7 @@ class TaskServiceTest {
         assertThrows(AccessDeniedBusinessException.class,
                 () -> taskService.updateTask(TASK_ID, editDto(member.getId()), outsider));
         verify(taskRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     // ---------- excluir ----------
@@ -206,6 +214,7 @@ class TaskServiceTest {
 
         assertThrows(AccessDeniedBusinessException.class, () -> taskService.deleteTask(TASK_ID, outsider));
         verify(taskRepository, never()).delete(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     // ---------- status (RN02) ----------
@@ -218,6 +227,7 @@ class TaskServiceTest {
         assertThrows(AccessDeniedBusinessException.class, () -> taskService.updateStatus(TASK_ID, "Done", member));
         assertEquals("Revision", task.getStatus());
         verify(taskRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -246,7 +256,95 @@ class TaskServiceTest {
         verify(taskRepository, never()).save(any());
     }
 
+    // ---------- board events ----------
+
+    @Test
+    void createPublishesTaskCreatedWithRestDto() {
+        stubTeamMember(otherMember);
+        when(teamRepository.findById(TEAM_ID)).thenReturn(Optional.of(team));
+        when(taskRepository.save(any(Task.class))).thenAnswer(inv -> withId(inv.getArgument(0)));
+
+        TaskDto created = taskService.createTask(newTaskDto(otherMember.getId(), null), member);
+
+        BoardEventDto event = capturedBoardEvent();
+        assertTaskEvent(event, BoardEventType.TASK_CREATED, member);
+        assertSameTask(created, event.getTask());
+        assertEquals("Task", event.getTask().getTitle());
+        assertEquals(otherMember.getName(), event.getTask().getUserName());
+    }
+
+    @Test
+    void editPublishesTaskUpdatedWithNewData() {
+        Task task = existingTask(member, "Doing");
+        stubTeamMember(otherMember);
+        when(taskRepository.save(task)).thenReturn(task);
+
+        TaskDto updated = taskService.updateTask(TASK_ID, editDto(otherMember.getId()), member);
+
+        BoardEventDto event = capturedBoardEvent();
+        assertTaskEvent(event, BoardEventType.TASK_UPDATED, member);
+        assertSameTask(updated, event.getTask());
+        assertEquals("Novo título", event.getTask().getTitle());
+        assertEquals("Nova descrição", event.getTask().getDescription());
+        assertEquals(otherMember.getId(), event.getTask().getUserId());
+    }
+
+    @Test
+    void statusChangePublishesTaskMoved() {
+        Task task = existingTask(member, "To do");
+        when(taskRepository.save(task)).thenReturn(task);
+
+        TaskDto moved = taskService.updateStatus(TASK_ID, "Doing", otherMember);
+
+        BoardEventDto event = capturedBoardEvent();
+        assertTaskEvent(event, BoardEventType.TASK_MOVED, otherMember);
+        assertSameTask(moved, event.getTask());
+        assertEquals("Doing", event.getTask().getStatus());
+    }
+
+    @Test
+    void deletePublishesTaskDeletedWithOnlyTheId() {
+        existingTask(otherMember, "To do");
+
+        taskService.deleteTask(TASK_ID, member);
+
+        BoardEventDto event = capturedBoardEvent();
+        assertTaskEvent(event, BoardEventType.TASK_DELETED, member);
+        assertNull(event.getTask());
+    }
+
+    @Test
+    void invalidStatusPublishesNothing() {
+        assertThrows(IllegalArgumentException.class, () -> taskService.updateStatus(TASK_ID, "Archived", member));
+        verifyNoInteractions(eventPublisher);
+    }
+
     // ---------- helpers ----------
+
+    private BoardEventDto capturedBoardEvent() {
+        ArgumentCaptor<BoardEventDto> captor = ArgumentCaptor.forClass(BoardEventDto.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        return captor.getValue();
+    }
+
+    private static void assertTaskEvent(BoardEventDto event, BoardEventType type, User actor) {
+        assertEquals(type, event.getType());
+        assertEquals(TEAM_ID, event.getTeamId());
+        assertEquals(TASK_ID, event.getTaskId());
+        assertEquals(actor.getId(), event.getActorId());
+        assertNotNull(event.getTimestamp());
+    }
+
+    /** The event carries exactly what the REST endpoint returned. */
+    private static void assertSameTask(TaskDto expected, TaskDto actual) {
+        assertEquals(expected.getId(), actual.getId());
+        assertEquals(expected.getTitle(), actual.getTitle());
+        assertEquals(expected.getDescription(), actual.getDescription());
+        assertEquals(expected.getStatus(), actual.getStatus());
+        assertEquals(expected.getUserId(), actual.getUserId());
+        assertEquals(expected.getUserName(), actual.getUserName());
+        assertEquals(expected.getTeamId(), actual.getTeamId());
+    }
 
     private TaskDto newTaskDto(Long assigneeId, String status) {
         return TaskDto.builder().title("Task").description("Desc").status(status)

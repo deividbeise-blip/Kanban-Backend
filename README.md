@@ -264,6 +264,43 @@ To load older messages, call again with `before=nextCursor` until `hasMore` is `
 
 Messages are stored in `chat_messages` (migration `V3`). Deleting a team deletes its messages (`ON DELETE CASCADE`). The chat holds no database connection per WebSocket session and uses no polling or scheduled jobs. Connections are borrowed only for short queries: `CONNECT` loads the user once, `SUBSCRIBE` checks membership, and `SEND` checks membership (in the STOMP interceptor and again in the service) and inserts the message.
 
+### Real-time board (WebSocket + STOMP)
+
+Every member with the board open receives task changes as they happen. It uses the same `/ws` endpoint, the same `CONNECT` authentication and the same membership check as the team chat.
+
+| Frame       | Destination                   | Who     | Description |
+|-------------|-------------------------------|---------|-------------|
+| `SUBSCRIBE` | `/topic/teams/{teamId}/board` | members | Receives every task change of the team |
+
+The topic is receive-only. Changes still go through the REST endpoints (`/api/tasks`, `/api/team-members`, `/api/teams`), and a `SEND` to the board gets an `ERROR` frame (`Destino não permitido.`). A non-member who subscribes gets an `ERROR` frame and the connection is closed, as in the chat.
+
+**Event format:**
+
+```json
+{
+  "type": "TASK_MOVED",
+  "teamId": 7,
+  "taskId": 42,
+  "task": { "id": 42, "title": "Login page", "description": "...", "status": "Doing", "userId": 3, "userName": "Ana", "teamId": 7 },
+  "actorId": 3,
+  "timestamp": "2026-12-07T04:12:30.123456Z"
+}
+```
+
+| `type` | Sent when | `task` |
+|--------|-----------|--------|
+| `TASK_CREATED` | `POST /api/tasks` | The new task |
+| `TASK_UPDATED` | `PUT /api/tasks/{taskId}` (title, description, assignee). Also sent once per task when a member leaves or is removed and their tasks become unassigned | The task after the change (`userId`/`userName` are `null` when unassigned) |
+| `TASK_MOVED` | `PATCH /api/tasks/{taskId}/status` (column change) | The task after the change |
+| `TASK_DELETED` | `DELETE /api/tasks/{taskId}` | `null`: use `taskId` |
+| `TEAM_DELETED` | `DELETE /api/teams/{teamId}` | `null` (`taskId` is also `null`). The board should close |
+
+- `task` has the same format the REST API returns (`TaskDto`).
+- `actorId` is the user who made the change. Clients can skip events they caused themselves, because they already have the REST response.
+- Events are sent only **after the database transaction commits**, through `@TransactionalEventListener(phase = AFTER_COMMIT)`. A change that fails or is rolled back sends nothing.
+- No extra queries are made to build events: they use the task already loaded or saved. When a member leaves, the existing unassign `UPDATE` uses PostgreSQL `RETURNING`, so the changed rows come back in the same round trip.
+- The in-memory broker keeps no history. After a reconnect, reload the board with `GET /api/tasks/team/{teamId}`.
+
 ### Health check
 
 | Método | Rota               | Acesso  | Descrição                                          |

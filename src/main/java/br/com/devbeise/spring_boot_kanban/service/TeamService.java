@@ -8,12 +8,14 @@ import br.com.devbeise.spring_boot_kanban.database.repository.TaskRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamInvitationRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamMemberRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamRepository;
+import br.com.devbeise.spring_boot_kanban.dto.BoardEventDto;
 import br.com.devbeise.spring_boot_kanban.dto.NotificationDto;
 import br.com.devbeise.spring_boot_kanban.dto.TeamDto;
 import br.com.devbeise.spring_boot_kanban.exception.BusinessRuleException;
 import br.com.devbeise.spring_boot_kanban.exception.ResourceNotFoundException;
 import br.com.devbeise.spring_boot_kanban.mapper.TeamMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +33,7 @@ public class TeamService {
     private final NotificationRepository notificationRepository;
     private final TeamAccessService teamAccessService;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     /** Quem cria a equipe vira o master e já entra como membro. */
     @Transactional
@@ -114,6 +117,9 @@ public class TeamService {
         invitationRepository.deleteAllByTeamId(teamId);
         teamMemberRepository.deleteAllByTeamId(teamId);
         teamRepository.deleteById(teamId);
+
+        // Sent after commit, so open boards only react once the team is really gone.
+        eventPublisher.publishEvent(BoardEventDto.teamDeleted(teamId, requester.getId()));
     }
 
     private Team findTeam(Long teamId) {

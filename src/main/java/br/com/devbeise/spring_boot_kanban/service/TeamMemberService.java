@@ -6,12 +6,15 @@ import br.com.devbeise.spring_boot_kanban.database.model.User;
 import br.com.devbeise.spring_boot_kanban.database.repository.TaskRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamMemberRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamRepository;
+import br.com.devbeise.spring_boot_kanban.dto.BoardEventDto;
 import br.com.devbeise.spring_boot_kanban.dto.NotificationDto;
+import br.com.devbeise.spring_boot_kanban.dto.TaskDto;
 import br.com.devbeise.spring_boot_kanban.dto.TeamMemberDto;
 import br.com.devbeise.spring_boot_kanban.exception.BusinessRuleException;
 import br.com.devbeise.spring_boot_kanban.exception.ResourceNotFoundException;
 import br.com.devbeise.spring_boot_kanban.mapper.TeamMemberMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +36,7 @@ public class TeamMemberService {
     private final TaskRepository taskRepository;
     private final TeamAccessService teamAccessService;
     private final NotificationService notificationService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<TeamMemberDto> listMembersByTeam(Long teamId, User requester) {
@@ -57,7 +61,7 @@ public class TeamMemberService {
                 .orElseThrow(() -> new ResourceNotFoundException("Membro não encontrado nesta equipe."));
         Team team = member.getTeam();
 
-        detachMember(teamId, userId);
+        detachMember(teamId, userId, requester);
 
         notificationService.createNotification(
                 NotificationDto.builder()
@@ -76,11 +80,26 @@ public class TeamMemberService {
             throw new BusinessRuleException(MASTER_CANNOT_LEAVE);
         }
 
-        detachMember(teamId, requester.getId());
+        detachMember(teamId, requester.getId(), requester);
     }
 
-    private void detachMember(Long teamId, Long userId) {
-        taskRepository.unassignUserInTeam(teamId, userId);
+    /**
+     * One TASK_UPDATED per unassigned task (not a batch event): clients handle a single event
+     * shape for every assignee change, and a member rarely holds more than a few tasks per team.
+     */
+    private void detachMember(Long teamId, Long userId, User actor) {
+        List<TaskRepository.UnassignedTaskRow> unassigned = taskRepository.unassignUserInTeam(teamId, userId);
         teamMemberRepository.deleteByTeamIdAndUserId(teamId, userId);
+
+        for (TaskRepository.UnassignedTaskRow row : unassigned) {
+            TaskDto task = TaskDto.builder()
+                    .id(row.getId())
+                    .title(row.getTitle())
+                    .description(row.getDescription())
+                    .status(row.getStatus())
+                    .teamId(teamId)
+                    .build();
+            eventPublisher.publishEvent(BoardEventDto.taskUpdated(task, actor.getId()));
+        }
     }
 }

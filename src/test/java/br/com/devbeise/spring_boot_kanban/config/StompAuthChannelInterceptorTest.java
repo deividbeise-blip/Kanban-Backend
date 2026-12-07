@@ -124,6 +124,35 @@ class StompAuthChannelInterceptorTest {
     }
 
     @Test
+    void memberCanSubscribeToTeamBoard() {
+        interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/teams/7/board", user), channel);
+
+        verify(teamAccessService).requireMember(TEAM_ID, user.getId());
+    }
+
+    @Test
+    void nonMemberCannotSubscribeToTeamBoard() {
+        doThrow(new AccessDeniedBusinessException("Você não faz parte desta equipe."))
+                .when(teamAccessService).requireMember(TEAM_ID, user.getId());
+
+        MessageDeliveryException ex = assertThrows(MessageDeliveryException.class,
+                () -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/teams/7/board", user), channel));
+
+        assertEquals("Você não faz parte desta equipe.", ex.getMessage());
+    }
+
+    @Test
+    void clientsCannotSendToTeamBoard() {
+        for (String destination : List.of("/app/teams/7/board", "/topic/teams/7/board")) {
+            MessageDeliveryException ex = assertThrows(MessageDeliveryException.class,
+                    () -> interceptor.preSend(frame(StompCommand.SEND, destination, user), channel),
+                    destination);
+            assertEquals(StompAuthChannelInterceptor.DESTINATION_NOT_ALLOWED_MESSAGE, ex.getMessage());
+        }
+        verifyNoInteractions(teamAccessService);
+    }
+
+    @Test
     void subscribeWithoutAuthenticatedUserIsRejected() {
         assertThrows(MessageDeliveryException.class,
                 () -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/teams/7/chat", null), channel));
@@ -132,7 +161,8 @@ class StompAuthChannelInterceptorTest {
 
     @Test
     void subscribeToUnknownDestinationIsRejected() {
-        for (String destination : List.of("/topic/teams/7", "/topic/teams/abc/chat", "/topic/anything", "/queue/x")) {
+        for (String destination : List.of("/topic/teams/7", "/topic/teams/abc/chat", "/topic/teams/7/boards",
+                "/topic/teams/7/board/x", "/topic/anything", "/queue/x")) {
             assertThrows(MessageDeliveryException.class,
                     () -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, destination, user), channel),
                     destination);

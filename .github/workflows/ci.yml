@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+# Cancel an older run when a newer commit arrives for the same branch or PR.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Check Docker is available for Testcontainers
+        run: docker info --format 'Docker {{.ServerVersion}}'
+
+      # No real secrets are needed: integration tests set a dummy JWT secret themselves,
+      # the database comes from Testcontainers, and Brevo / Google default to empty.
+      - name: Build and run all tests
+        run: ./mvnw -B verify
+
+      # PostgresIntegrationTest is skipped (not failed) when Docker is missing,
+      # so make sure no integration test was silently skipped in CI.
+      - name: Ensure integration tests were not skipped
+        run: |
+          shopt -s nullglob
+          reports=(target/surefire-reports/TEST-*IntegrationTest.xml target/surefire-reports/TEST-*ApplicationTests.xml)
+          if [ ${#reports[@]} -eq 0 ]; then
+            echo "::error::No integration test reports found."
+            exit 1
+          fi
+          skipped=$(grep -l '<testsuite[^>]* skipped="[1-9]' "${reports[@]}" || true)
+          if [ -n "$skipped" ]; then
+            echo "::error::Integration tests were skipped:"
+            echo "$skipped"
+            exit 1
+          fi
+          echo "Integration test classes run: ${#reports[@]}"
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+          if-no-files-found: ignore
+          retention-days: 7

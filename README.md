@@ -1,5 +1,7 @@
 # Kanban-Backend
 
+[![CI](https://github.com/deividbeise-blip/Kanban-Backend/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/deividbeise-blip/Kanban-Backend/actions/workflows/ci.yml)
+
 API REST do **Kanban colaborativo**: cadastro e login com 2FA por e-mail, equipes com um *master*, convites por e-mail, quadro de tarefas (To do → Doing → Revision → Done) e notificações.
 
 Ela atende o front-end Angular do repositório **`Kanban-Frontend`**, publicado na Vercel, em outro domínio. Por isso o CORS é configurável.

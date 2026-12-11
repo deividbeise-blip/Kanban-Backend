@@ -17,7 +17,7 @@ Ela atende o front-end Angular do repositório **`Kanban-Frontend`**, publicado 
 | Autenticação    | JWT (jjwt 0.12), BCrypt                                       |
 | Documentação    | springdoc-openapi (Swagger UI)                                |
 | Build           | Maven (wrapper `mvnw`)                                        |
-| Testes          | JUnit 5 + Testcontainers (PostgreSQL)                         |
+| Testes          | JUnit 5 + Testcontainers (PostgreSQL) + Cucumber (BDD)        |
 | Deploy          | Docker (multi-stage), Render ou Railway                       |
 
 ## Rodando localmente
@@ -193,6 +193,31 @@ The browser only talks to `http://localhost:4200`; nginx forwards `/api/...` and
 ### Tests
 
 With Docker running, `./mvnw test` also runs the integration tests (`SpringBootKanbanApplicationTests`, `TeamManagementIntegrationTest`). They start a throwaway `postgres:18-alpine` with Testcontainers and don't need the Compose stack. Without Docker they are skipped.
+
+### Functional tests (Cucumber)
+
+The functional suite describes the main user flows in plain English, one file per area, in [`src/test/resources/features/`](src/test/resources/features/): registration and login with the email code, password reset, Google sign-in, teams and invitations, tasks, membership rules, chat and the real-time board.
+
+Each scenario runs against the real application, started on a random port with a throwaway PostgreSQL (Testcontainers). The steps use the HTTP API, plus a STOMP client for the chat and the board. Every scenario starts from an empty database. Nothing leaves the machine: emails are captured in memory, so the steps can read the 2FA code and the reset link, and the Google token check is mocked.
+
+Run it with Docker running:
+
+```bash
+./mvnw verify                                    # whole build, functional suite included
+./mvnw test -Dtest=CucumberIntegrationTest       # functional suite only
+```
+
+Unlike the JUnit integration tests, this suite **fails** without Docker instead of being skipped.
+
+Reports:
+
+- HTML: `target/cucumber-reports/cucumber.html` (open it in a browser)
+- JSON: `target/cucumber-reports/cucumber.json`
+- JUnit XML: `target/surefire-reports/TEST-br.com.devbeise.spring_boot_kanban.functional.CucumberIntegrationTest.xml`
+
+On GitHub Actions, the HTML report is attached to every run as the `cucumber-report` artifact.
+
+To add a scenario, write it in the matching `.feature` file and reuse the existing steps in [`src/test/java/.../functional/steps/`](src/test/java/br/com/devbeise/spring_boot_kanban/functional/steps/). Add a step only when no existing one fits.
 
 ## Endpoints
 

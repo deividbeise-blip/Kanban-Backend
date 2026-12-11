@@ -319,6 +319,74 @@ class TaskServiceTest {
         verifyNoInteractions(eventPublisher);
     }
 
+    // ---------- details, assign and unassign (used by the MCP tools) ----------
+
+    @Test
+    void updateTaskDetailsKeepsAssigneeAndOmittedFields() {
+        Task task = existingTask(null, "Doing");
+        task.setDescription("Old description");
+        when(taskRepository.save(any(Task.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TaskDto result = taskService.updateTaskDetails(TASK_ID, "New title", null, member);
+
+        assertEquals("New title", result.getTitle());
+        assertEquals("Old description", result.getDescription());
+        assertEquals("Doing", result.getStatus());
+        assertNull(result.getUserId());
+        assertTaskEvent(capturedBoardEvent(), BoardEventType.TASK_UPDATED, member);
+    }
+
+    @Test
+    void nonMemberCannotUpdateTaskDetails() {
+        existingTask(member, "To do");
+        doThrow(new AccessDeniedBusinessException("Você não faz parte desta equipe."))
+                .when(teamAccessService).requireMember(TEAM_ID, outsider.getId());
+
+        assertThrows(AccessDeniedBusinessException.class,
+                () -> taskService.updateTaskDetails(TASK_ID, "x", null, outsider));
+        verify(taskRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void assignTaskSetsMemberNotifiesAndPublishesTaskUpdated() {
+        existingTask(null, "To do");
+        stubTeamMember(otherMember);
+        when(taskRepository.save(any(Task.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TaskDto result = taskService.assignTask(TASK_ID, otherMember.getId(), member);
+
+        assertEquals(otherMember.getId(), result.getUserId());
+        assertEquals(otherMember.getId(), capturedNotification().getUserId());
+        assertTaskEvent(capturedBoardEvent(), BoardEventType.TASK_UPDATED, member);
+    }
+
+    @Test
+    void assignTaskRejectsNonMemberAssignee() {
+        existingTask(member, "To do");
+        when(userRepository.findById(outsider.getId())).thenReturn(Optional.of(outsider));
+        when(teamMemberRepository.existsByTeamIdAndUserId(TEAM_ID, outsider.getId())).thenReturn(false);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> taskService.assignTask(TASK_ID, outsider.getId(), member));
+        verify(taskRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void unassignTaskClearsAssigneeAndPublishesTaskUpdated() {
+        existingTask(member, "Revision");
+        when(taskRepository.save(any(Task.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TaskDto result = taskService.unassignTask(TASK_ID, master);
+
+        assertNull(result.getUserId());
+        assertNull(result.getUserName());
+        assertEquals("Revision", result.getStatus());
+        assertTaskEvent(capturedBoardEvent(), BoardEventType.TASK_UPDATED, master);
+        verifyNoInteractions(notificationService);
+    }
+
     // ---------- helpers ----------
 
     private BoardEventDto capturedBoardEvent() {

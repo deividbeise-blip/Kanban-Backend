@@ -23,6 +23,27 @@ spring:
     # Bancos que já tinham as tabelas recebem a V1 como baseline (não é reexecutada).
     baseline-on-migrate: true
     baseline-version: 1
+  # MCP server for AI assistants: Streamable HTTP at /mcp, stateless (no session kept in memory).
+  # Authenticated only with personal access tokens (see McpSecurityConfiguration).
+  ai:
+    mcp:
+      server:
+        name: kanban
+        version: 1.0.0
+        type: SYNC
+        protocol: STATELESS
+        instructions: >-
+          Operates the user's Kanban boards. Teams have one board with the columns 'To do', 'Doing',
+          'Revision' and 'Done'. Start with list_teams to find team ids and get_board to find task ids;
+          never guess ids. Use list_members to find user ids before assigning tasks. Only the team master
+          can invite members and put tasks in 'Done'. Always ask the user before deleting a task.
+        capabilities:
+          tool: true
+          resource: false
+          prompt: false
+          completion: false
+        streamable-http:
+          mcp-endpoint: /mcp
   # SMTP: usado só quando BREVO_API_KEY não está definida (desenvolvimento local).
   mail:
     host: ${MAIL_HOST:smtp.gmail.com}
@@ -82,6 +103,10 @@ app:
   google:
     # OAuth client ID of the frontend (Google Identity Services); ID tokens must have it as audience.
     client-id: ${GOOGLE_CLIENT_ID:}
+  mcp:
+    rate-limit:
+      # Per personal access token, in memory (single instance).
+      requests-per-minute: ${MCP_RATE_LIMIT_PER_MINUTE:60}
   cors:
     # Uma ou mais origens separadas por vírgula (espaços são ignorados).
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}

@@ -1,5 +1,6 @@
 # Local development stack: PostgreSQL + the backend built from the Dockerfile.
 # Usage: cp .env.example .env && docker compose up --build
+# Whole stack (adds the frontend from ../Kanban-Frontend): docker compose --profile fullstack up --build
 services:
   postgres:
     image: postgres:18-alpine
@@ -40,6 +41,28 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-kanban}
     ports:
       - "8080:8080"
+
+  # Angular app served by nginx, which proxies /api/ and /ws to the backend (same origin, no CORS).
+  # Only started with the "fullstack" profile: docker compose --profile fullstack up --build
+  # Requires the frontend repo cloned next to this one, in a folder named Kanban-Frontend.
+  frontend:
+    profiles: ["fullstack"]
+    build:
+      context: ../Kanban-Frontend
+      dockerfile: Dockerfile
+      args:
+        # Same-origin API path; nginx forwards it to BACKEND_URL.
+        API_URL: /api
+        # Baked into the bundle at build time. Same value the backend uses to verify Google ID tokens.
+        GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    restart: unless-stopped
+    depends_on:
+      # Start order only: nginx resolves the backend per request, so it does not wait for it to be ready.
+      - backend
+    environment:
+      BACKEND_URL: http://backend:8080
+    ports:
+      - "${FRONTEND_HOST_PORT:-4200}:80"
 
 volumes:
   postgres-data:

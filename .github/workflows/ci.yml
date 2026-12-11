@@ -40,12 +40,18 @@ jobs:
 
       # PostgresIntegrationTest is skipped (not failed) when Docker is missing,
       # so make sure no integration test was silently skipped in CI.
+      # The pattern also covers the Cucumber suite (CucumberIntegrationTest), which must have run.
       - name: Ensure integration tests were not skipped
         run: |
           shopt -s nullglob
           reports=(target/surefire-reports/TEST-*IntegrationTest.xml target/surefire-reports/TEST-*ApplicationTests.xml)
           if [ ${#reports[@]} -eq 0 ]; then
             echo "::error::No integration test reports found."
+            exit 1
+          fi
+          cucumber=target/surefire-reports/TEST-br.com.devbeise.spring_boot_kanban.functional.CucumberIntegrationTest.xml
+          if [ ! -f "$cucumber" ] || grep -q '<testsuite[^>]* tests="0"' "$cucumber"; then
+            echo "::error::The Cucumber functional suite did not run."
             exit 1
           fi
           skipped=$(grep -l '<testsuite[^>]* skipped="[1-9]' "${reports[@]}" || true)
@@ -55,6 +61,15 @@ jobs:
             exit 1
           fi
           echo "Integration test classes run: ${#reports[@]}"
+
+      - name: Upload Cucumber report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cucumber-report
+          path: target/cucumber-reports/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload test reports
         if: failure()

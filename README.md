@@ -152,6 +152,44 @@ docker compose down -v
 
 `-v` removes the `postgres-data` volume. The next `docker compose up` creates an empty database and Flyway runs all migrations again.
 
+### Full stack (frontend + backend + database)
+
+The `frontend` service builds the Angular app from the frontend repository and serves it with nginx, which proxies `/api/` and `/ws` to the backend. It belongs to the `fullstack` compose profile, so plain `docker compose up` still starts only PostgreSQL and the backend.
+
+**Folder layout.** Clone both repositories side by side, in the same parent folder. The frontend folder must be named exactly `Kanban-Frontend`, because the build context is `../Kanban-Frontend`:
+
+```
+<parent folder>/
+├── kanbanbackend/      # this repository (any folder name)
+└── Kanban-Frontend/    # frontend repository (this exact name)
+```
+
+```bash
+git clone https://github.com/deividbeise-blip/Kanban-Frontend.git Kanban-Frontend
+```
+
+The image is built from whatever branch is checked out in `Kanban-Frontend`.
+
+**Start everything** (from this repository, with `.env` created as in step 1):
+
+```bash
+docker compose --profile fullstack up --build
+```
+
+- App: `http://localhost:4200`
+- API (direct): `http://localhost:8080`
+
+The browser only talks to `http://localhost:4200`; nginx forwards `/api/...` and the `/ws` WebSocket to `http://backend:8080` inside the compose network, so there is no CORS. nginx resolves the backend on each request, so the frontend comes up right away and `/api` calls return `502` until the backend has started.
+
+**Configuration** (in `.env`):
+
+| Variable             | Default | Description |
+|----------------------|---------|-------------|
+| `FRONTEND_HOST_PORT` | `4200`  | Host port of the frontend. If you change it, set `FRONTEND_URL` and `CORS_ALLOWED_ORIGINS` to the new `http://localhost:<port>` |
+| `GOOGLE_CLIENT_ID`   | empty   | Used by the backend and baked into the frontend bundle at build time. Empty hides the Google button. After changing it, rebuild with `--build` |
+
+**Stop:** `docker compose --profile fullstack down`. Pass the profile here too, so the frontend container is included.
+
 ### Tests
 
 With Docker running, `./mvnw test` also runs the integration tests (`SpringBootKanbanApplicationTests`, `TeamManagementIntegrationTest`). They start a throwaway `postgres:18-alpine` with Testcontainers and don't need the Compose stack. Without Docker they are skipped.

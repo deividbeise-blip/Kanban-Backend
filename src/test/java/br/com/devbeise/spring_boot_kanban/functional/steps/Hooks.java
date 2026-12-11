@@ -2,6 +2,7 @@ package br.com.devbeise.spring_boot_kanban.functional.steps;
 
 import br.com.devbeise.spring_boot_kanban.database.repository.ChatMessageRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.NotificationRepository;
+import br.com.devbeise.spring_boot_kanban.database.repository.PersonalAccessTokenRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TaskRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamInvitationRepository;
 import br.com.devbeise.spring_boot_kanban.database.repository.TeamMemberRepository;
@@ -29,6 +30,7 @@ public class Hooks {
     @Autowired private TeamMemberRepository teamMemberRepository;
     @Autowired private TeamRepository teamRepository;
     @Autowired private VerificationTokenRepository verificationTokenRepository;
+    @Autowired private PersonalAccessTokenRepository personalAccessTokenRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private CapturingMailSender mailSender;
     @Autowired private GoogleIdTokenVerifier googleIdTokenVerifier;
@@ -44,6 +46,7 @@ public class Hooks {
         teamMemberRepository.deleteAllInBatch();
         teamRepository.deleteAllInBatch();
         verificationTokenRepository.deleteAllInBatch();
+        personalAccessTokenRepository.deleteAllInBatch();
         userRepository.deleteAllInBatch();
 
         mailSender.clear();

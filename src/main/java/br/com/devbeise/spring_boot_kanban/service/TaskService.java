@@ -98,6 +98,66 @@ public class TaskService {
         return event.getTask();
     }
 
+    /**
+     * RN01: any member edits the title and/or the description; a null value keeps the current one.
+     * Unlike {@link #updateTask}, the assignee is left as is, so it also works on unassigned tasks.
+     */
+    @Transactional
+    public TaskDto updateTaskDetails(Long taskId, String title, String description, User requester) {
+        Task task = findTask(taskId);
+        Long teamId = teamIdOf(task);
+
+        teamAccessService.requireMember(teamId, requester.getId());
+
+        if (title != null) {
+            task.setTitle(title);
+        }
+        if (description != null) {
+            task.setDescription(description);
+        }
+
+        BoardEventDto event = BoardEventDto.taskUpdated(taskRepository.save(task), requester.getId());
+        eventPublisher.publishEvent(event);
+        return event.getTask();
+    }
+
+    /** RN01: any member changes the assignee, who must be a member; RN10: the new assignee is notified. */
+    @Transactional
+    public TaskDto assignTask(Long taskId, Long assigneeId, User requester) {
+        Task task = findTask(taskId);
+        Long teamId = teamIdOf(task);
+
+        teamAccessService.requireMember(teamId, requester.getId());
+
+        User assignee = findTeamMember(teamId, assigneeId);
+        boolean assigneeChanged = task.getUser() == null || !task.getUser().getId().equals(assignee.getId());
+
+        task.setUser(assignee);
+        Task savedTask = taskRepository.save(task);
+
+        if (assigneeChanged) {
+            notifyAssignee(savedTask, assignee, requester);
+        }
+
+        BoardEventDto event = BoardEventDto.taskUpdated(savedTask, requester.getId());
+        eventPublisher.publishEvent(event);
+        return event.getTask();
+    }
+
+    /** RN01: any member leaves the task without assignee (same state as when the assignee leaves the team). */
+    @Transactional
+    public TaskDto unassignTask(Long taskId, User requester) {
+        Task task = findTask(taskId);
+        Long teamId = teamIdOf(task);
+
+        teamAccessService.requireMember(teamId, requester.getId());
+
+        task.setUser(null);
+        BoardEventDto event = BoardEventDto.taskUpdated(taskRepository.save(task), requester.getId());
+        eventPublisher.publishEvent(event);
+        return event.getTask();
+    }
+
     @Transactional
     public TaskDto updateStatus(Long taskId, String status, User requester) {
         validateStatus(status);

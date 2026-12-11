@@ -196,7 +196,7 @@ With Docker running, `./mvnw test` also runs the integration tests (`SpringBootK
 
 ### Functional tests (Cucumber)
 
-The functional suite describes the main user flows in plain English, one file per area, in [`src/test/resources/features/`](src/test/resources/features/): registration and login with the email code, password reset, Google sign-in, teams and invitations, tasks, membership rules, chat and the real-time board.
+The functional suite describes the main user flows in plain English, one file per area, in [`src/test/resources/features/`](src/test/resources/features/): registration and login with the email code, password reset, Google sign-in, teams and invitations, tasks, membership rules, chat, the real-time board and the MCP endpoint used by AI assistants.
 
 Each scenario runs against the real application, started on a random port with a throwaway PostgreSQL (Testcontainers). The steps use the HTTP API, plus a STOMP client for the chat and the board. Every scenario starts from an empty database. Nothing leaves the machine: emails are captured in memory, so the steps can read the 2FA code and the reset link, and the Google token check is mocked.
 
@@ -218,6 +218,99 @@ Reports:
 On GitHub Actions, the HTML report is attached to every run as the `cucumber-report` artifact.
 
 To add a scenario, write it in the matching `.feature` file and reuse the existing steps in [`src/test/java/.../functional/steps/`](src/test/java/br/com/devbeise/spring_boot_kanban/functional/steps/). Add a step only when no existing one fits.
+
+## Using Kanban with an AI assistant
+
+The backend is also an [MCP](https://modelcontextprotocol.io) server, so an AI assistant such as Claude can work on your boards for you: "create a task to review the PR on the Apollo board and assign it to Bob", "move the login bug to Revision", "what is still in To do?".
+
+The assistant acts **as you**, with the same permissions and rules as the web app. Tasks it creates or moves show up live on the boards other members have open.
+
+### 1. Create a personal access token
+
+The MCP endpoint does not accept your login token. It only accepts a **personal access token** (`kbn_...`), which you create while logged in:
+
+```bash
+curl -X POST https://kanban-backend-m8xf.onrender.com/api/tokens \
+  -H "Authorization: Bearer <your login access token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Claude Code on my laptop"}'
+```
+
+The response has a `token` field. **Copy it now: it is shown only once.** The server keeps only its SHA-256 hash.
+
+| Method | Route                     | Description                                                                 |
+|--------|---------------------------|-----------------------------------------------------------------------------|
+| POST   | `/api/tokens`             | Creates a token (`{"name": "..."}`). Returns the raw token once. 409 if you already have 5 active tokens |
+| GET    | `/api/tokens`             | Your active tokens: id, name, prefix (`kbn_Ab12Cd34`), createdAt, lastUsedAt. Never the token itself |
+| DELETE | `/api/tokens/{tokenId}`   | Revokes a token. It stops working on the MCP endpoint right away            |
+
+These routes need your normal login token. A personal access token only works on `/mcp`: it is rejected by the REST API and the WebSocket, and your login token is rejected by `/mcp`.
+
+### 2. Connect the assistant
+
+Replace `kbn_YOUR_TOKEN` with your token.
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http kanban https://kanban-backend-m8xf.onrender.com/mcp \
+  --header "Authorization: Bearer kbn_YOUR_TOKEN"
+```
+
+Run `/mcp` inside Claude Code to check that `kanban` is connected.
+
+**Claude Desktop:** add the server to `claude_desktop_config.json` (Settings → Developer → Edit Config). Claude Desktop reaches remote servers with custom headers through the [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge, which needs Node.js:
+
+```json
+{
+  "mcpServers": {
+    "kanban": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://kanban-backend-m8xf.onrender.com/mcp",
+        "--header",
+        "Authorization:${KANBAN_AUTH}"
+      ],
+      "env": {
+        "KANBAN_AUTH": "Bearer kbn_YOUR_TOKEN"
+      }
+    }
+  }
+}
+```
+
+The header value is passed through `env` because spaces inside `args` break on some systems. Restart Claude Desktop after saving.
+
+On the free Render plan the server sleeps when idle, so the first call after a while can take up to a minute.
+
+### 3. Tools
+
+| Tool            | What it does                                                                                          |
+|-----------------|-------------------------------------------------------------------------------------------------------|
+| `list_teams`    | Lists your teams (id, name, master). The starting point to find team ids                              |
+| `get_board`     | Board of a team: columns `To do`, `Doing`, `Revision`, `Done`, each with its tasks                    |
+| `list_members`  | Members of a team (user id, name, email, master). Used to find who can be assigned                    |
+| `create_team`   | Creates a team; you become its master                                                                 |
+| `invite_member` | Invites someone by the email of their Kanban account (master only). They accept in the app            |
+| `create_task`   | Creates a task: title, optional description, column (default `To do`) and assignee (default you)      |
+| `update_task`   | Changes the title and/or description of a task                                                       |
+| `move_task`     | Moves a task to another column. Only the master can move a task to `Done`                             |
+| `assign_task`   | Sets the assignee of a task (must be a team member)                                                   |
+| `unassign_task` | Leaves a task without an assignee                                                                     |
+| `delete_task`   | Deletes a task. Refused unless called with `confirm=true`, after you confirm                         |
+
+On purpose, the assistant **cannot** delete a team, remove a member, leave a team or transfer the master role: do those in the app.
+
+### How it works
+
+- Endpoint: `POST /mcp`, [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http) transport in **stateless** mode (Spring AI MCP server): each request stands alone and no session is kept in memory.
+- Every tool calls the same services as the REST API, so permissions, business rules, notifications and real-time board events are the same.
+- Errors come back as plain messages the assistant can relay, e.g. `You are not a member of this team.`
+- Rate limit: 60 MCP requests per minute per token (`MCP_RATE_LIMIT_PER_MINUTE`), kept in memory. Above it the endpoint answers `429` with `Retry-After`.
+- `lastUsedAt` is written at most once every 5 minutes per token, not on every call.
+- Every tool call is logged (logger `kanban.mcp.audit`) with user id, token id, tool name and success/error. The token and the task content are never logged.
 
 ## Endpoints
 

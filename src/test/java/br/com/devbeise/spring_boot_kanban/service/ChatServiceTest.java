@@ -138,7 +138,7 @@ class ChatServiceTest {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> chatService.sendMessage(TEAM_ID, tooLong, member));
 
-        assertEquals("A mensagem deve ter no máximo 2000 caracteres.", ex.getMessage());
+        assertEquals("A mensagem deve ter no máximo 1000 caracteres.", ex.getMessage());
         verify(chatMessageRepository, never()).save(any());
     }
 

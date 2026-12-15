@@ -15,7 +15,7 @@ import java.time.Instant;
 @Table(name = "chat_messages")
 public class ChatMessage {
 
-    public static final int MAX_CONTENT_LENGTH = 2000;
+    public static final int MAX_CONTENT_LENGTH = 1000;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
